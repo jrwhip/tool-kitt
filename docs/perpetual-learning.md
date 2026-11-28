@@ -1,6 +1,6 @@
 # Perpetual learning: the LEARNINGS system and its corrective-RAG loop
 
-Current design as shipped. The original (pre-slimming) design this evolved from lives in the source archive; every behavioral difference here was eval-gated (`evals/golden-req*/results/`).
+Current design as shipped. The original (pre-slimming) design this evolved from lives in the source archive; every behavioral difference here was eval-gated against the golden fixtures (`evals/golden-req*/`).
 
 ## Corpora and workspace resolution
 

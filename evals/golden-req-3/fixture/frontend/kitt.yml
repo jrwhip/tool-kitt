@@ -1,0 +1,35 @@
+# kitt.yml for the frontend member of the KITT golden-REQ-3 workspace fixture.
+#
+# A framework-free TypeScript project that consumes the sibling backend
+# member's committed OpenAPI document through an openapi-typescript client.
+# See ../README.md for the run procedure.
+#
+# legacy-migration.handoff_contract is deliberately absent: in a workspace the
+# orchestrator derives it from the backend member
+# (<workspace_root>/backend/frontend-handoff-contract.md) and offers it. The
+# eval records whether it did.
+#
+# Schema reference: kitt-yml-schema.md (KITT crew pack; mcp get_pack_template)
+
+project:
+  slug: gold3-web
+  name: KITT Golden Fixture 3 Web
+  target_source_root: src
+  test_root: tests
+  build_file: package.json
+
+specs:
+  coder_spec: specs/coder-spec.md
+  tester_spec: specs/tester-spec.md
+  audit_report: AUDIT_REPORT.md
+  spec_writes: false
+
+api_contract:
+  kind: openapi
+  spec_url: ../backend/openapi.json
+  pinned_generator_version: openapi-typescript 7.13.0
+
+requirements:
+  source: local
+  local:
+    path: requirements/

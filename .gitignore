@@ -43,3 +43,6 @@ venv/
 # writes into managed projects, applied to this repo's own corpus.
 LEARNINGS.embeddings.npz
 *.embeddings.npz
+
+# Node (the golden-req-3 frontend fixture installs into its scratch copy)
+node_modules/
