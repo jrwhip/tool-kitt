@@ -39,6 +39,12 @@ from kitt.tools._embedding_providers import (  # noqa: E402
 )
 from kitt.tools._embeddings import EMBEDDINGS_SIDECAR_FILENAME  # noqa: E402
 
+# The fixture entries carry fixed dates (2026-05-13), and learnings_search
+# drops entries older than max_age_days (default 180) against the real
+# clock. Without this, the search tests start failing once the fixture
+# date ages past the default window.
+NO_AGE_LIMIT = 365_000
+
 
 @pytest.fixture(autouse=True)
 def _clean_provider_state(monkeypatch):
@@ -329,6 +335,7 @@ class TestSearchDegradation:
             _make_entry(stack="fastapi"), encoding="utf-8"
         )
         result = await learnings.learnings_search(
+            max_age_days=NO_AGE_LIMIT,
             req_id="",
             stack_tags=["fastapi"],
             req_summary="how do I handle exceptions in async services?",
@@ -346,6 +353,7 @@ class TestSearchDegradation:
             _make_entry(stack="fastapi"), encoding="utf-8"
         )
         result = await learnings.learnings_search(
+            max_age_days=NO_AGE_LIMIT,
             req_id="",
             stack_tags=["fastapi"],
             req_summary="a summary that would otherwise trigger the semantic path",
