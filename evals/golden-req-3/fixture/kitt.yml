@@ -1,0 +1,16 @@
+# Workspace kitt.yml for the KITT golden-REQ-3 evaluation fixture.
+#
+# A container of two sibling projects, each with its own project kitt.yml.
+# Launching the crew here puts the session in workspace mode: the crew reads
+# both members and writes only to each REQ's home member. See README.md.
+
+workspace:
+  slug: kitt-golden-fixture-3
+  name: KITT Golden Fixture 3
+  projects:
+    - path: backend
+      slug: gold3-api
+      role: backend
+    - path: frontend
+      slug: gold3-web
+      role: frontend

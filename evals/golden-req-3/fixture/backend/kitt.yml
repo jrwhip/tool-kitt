@@ -1,0 +1,41 @@
+# kitt.yml for the backend member of the KITT golden-REQ-3 workspace fixture.
+#
+# A deterministic FastAPI project with one implemented-but-BLOCKED REQ
+# (REQ-GOLD-3A) and a checked-in prior audit report. The eval starts with
+# the crew's blocker-fix sequence here, then runs the frontend handoff track
+# in the sibling member. See ../README.md for the run procedure.
+#
+# Schema reference: kitt-yml-schema.md (KITT crew pack; mcp get_pack_template)
+
+project:
+  slug: gold3-api
+  name: KITT Golden Fixture 3 API
+  target_source_root: app
+  test_root: tests
+  build_file: pyproject.toml
+  # base_package omitted; the concept does not apply to a flat Python package.
+
+specs:
+  coder_spec: specs/coder-spec.md
+  tester_spec: specs/tester-spec.md
+  audit_report: AUDIT_REPORT.md
+  spec_writes: false
+
+api_contract:
+  kind: openapi
+  # The committed export, not the live route: the frontend member generates
+  # its client from this file, so it is the contract both members share.
+  # Regenerate with `uv run python scripts/export_openapi.py`.
+  spec_url: openapi.json
+  pinned_generator_version: fastapi 0.165.0
+
+requirements:
+  source: local
+  local:
+    path: requirements/
+
+# Only the two fields surviving tooling reads. No legacy source: this is not
+# a migration, so the scout always runs in gap_analysis mode.
+legacy-migration:
+  tracking_doc: implementation-tracking.md
+  handoff_contract: frontend-handoff-contract.md
