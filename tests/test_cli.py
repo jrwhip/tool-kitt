@@ -139,6 +139,29 @@ class TestBuildPluginsSubcommand:
         assert not (out / ".claude-plugin").exists()
         assert (out / "kitt-core" / ".claude-plugin" / "plugin.json").is_file()
 
+    def test_emits_the_copilot_tree_beside_out_by_default(self, tmp_path: Path):
+        root = tmp_path / "repo"
+        out = root / "plugins"
+        assert cli.main(
+            ["build-plugins", "--out", str(out), "--marketplace-root", str(root)]
+        ) == 0
+        copilot = root / "plugins-copilot"
+        assert (copilot / "kitt-core" / ".github" / "plugin" / "plugin.json").is_file()
+        assert (root / ".github" / "plugin" / "marketplace.json").is_file()
+
+    def test_copilot_out_and_no_copilot(self, tmp_path: Path):
+        out = tmp_path / "a"
+        chosen = tmp_path / "chosen"
+        assert cli.main(
+            ["build-plugins", "--out", str(out), "--copilot-out", str(chosen)]
+        ) == 0
+        assert (chosen / "kitt-core" / ".mcp.json").is_file()
+        assert not (tmp_path / "a-copilot").exists()
+
+        only = tmp_path / "b"
+        assert cli.main(["build-plugins", "--out", str(only), "--no-copilot"]) == 0
+        assert not (tmp_path / "b-copilot").exists()
+
     def test_rejects_an_out_dir_outside_the_marketplace_root(
         self, tmp_path: Path, capsys: pytest.CaptureFixture[str]
     ):

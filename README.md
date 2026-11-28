@@ -26,6 +26,17 @@ MCP server that every other pack's skills call.
 /plugin install kitt-crew@kitt-marketplace
 ```
 
+### GitHub Copilot CLI
+
+The same packs ship as Copilot CLI plugins from the `plugins-copilot/`
+tree. Commands become Agent Skills with the same names, agents become
+`.agent.md` files, and `kitt-core` carries the same MCP server.
+
+```
+copilot plugin marketplace add jrwhip/tool-kitt
+copilot plugin install kitt-core@kitt-marketplace
+```
+
 Plugins can be enabled per project, so a project carries only the packs
 its stack needs. `claude plugin details kitt-core@kitt-marketplace`
 shows what each pack adds to a session's context.
@@ -59,10 +70,11 @@ uv run pytest
 uv run kitt build-plugins --out plugins --marketplace-root .
 ```
 
-`catalog/` and `catalog.yaml` are the source. `plugins/` and
-`.claude-plugin/marketplace.json` are generated from them and committed,
+`catalog/` and `catalog.yaml` are the source. `plugins/`,
+`plugins-copilot/`, `.claude-plugin/marketplace.json` and
+`.github/plugin/marketplace.json` are generated from them and committed,
 so the marketplace can be served straight from git. A test fails when
-the committed tree lags the catalog; rerun the build and commit.
+either committed tree lags the catalog; rerun the build and commit.
 
 ## Lineage
 

@@ -130,11 +130,15 @@ AGENT_TIERS: dict[str, list[str] | dict[str, str]] = {
         # of `custom-agent`) per `to_copilot_agent`'s tool_map, giving
         # Copilot subagent parity with Claude / Gemini's Task-based
         # dispatch.
-                "kitt-crew-scout",
+        "kitt-crew-scout",
         "kitt-crew-coder",
         "kitt-crew-tester",
         "kitt-crew-auditor",
         "kitt-crew-evaluator",
+        # The designer uses the same tool surface as the other role
+        # agents. It defaulted to tier 3 by omission, which silently
+        # dropped it from the Copilot tree; listed explicitly now.
+        "kitt-crew-designer",
     ],
     "tier2": [
         # Path references only (skill reference files under

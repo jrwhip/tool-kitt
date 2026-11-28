@@ -51,6 +51,10 @@ What is deliberately NOT emitted:
 
 One thing IS rewritten on the way out: MCP tool names. See
 :data:`SOURCE_TOOL_PREFIX` and :func:`rewrite_tool_names`.
+
+Given ``copilot_out``, the same run also emits a GitHub Copilot CLI
+plugin tree from the same plans (see :mod:`kitt.copilot_plugins`), with
+its marketplace at ``.github/plugin/marketplace.json``.
 """
 
 from __future__ import annotations
@@ -61,7 +65,7 @@ import shutil
 import subprocess
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 import yaml
 
@@ -279,6 +283,12 @@ class PluginPlan:
         return bool(self.commands or self.agents or self.skills)
 
 
+if TYPE_CHECKING:
+    from collections.abc import Sequence
+
+    from .copilot_plugins import CopilotBuildResult, CopilotPluginPlan
+
+
 @dataclass(frozen=True)
 class BuildResult:
     """Summary of one generation run, for the CLI and for tests."""
@@ -291,6 +301,8 @@ class BuildResult:
     manifest_path: Path | None = None
     """Where ``marketplace.json`` was written. Inside ``out_dir`` for a
     self-contained tree; under ``marketplace_root`` for a hosted one."""
+    copilot: CopilotBuildResult | None = None
+    """The Copilot CLI tree, when ``copilot_out`` was given."""
 
 
 # ---------------------------------------------------------------------------
@@ -353,6 +365,17 @@ def runtime_tool_prefix(
     :func:`render_mcp_config` without a test noticing.
     """
     return f"mcp__plugin_{plugin_name or server_plugin_name()}_{server_key}__"
+
+
+def copilot_rewrite_tool_names(text: str, prefix: str | None = None) -> str:
+    """The Copilot tree's form of :func:`rewrite_tool_names`.
+
+    Copilot grants an MCP server's tools as ``<server>/<tool>``, so
+    ``mcp__kitt__append_learnings`` becomes ``kitt/append_learnings``.
+    Same regex, so the same tokens are touched in both trees.
+    """
+    runtime = prefix if prefix is not None else f"{MCP_SERVER_KEY}/"
+    return _SOURCE_TOOL_RE.sub(lambda m: runtime + m.group("tool"), text)
 
 
 def rewrite_tool_names(text: str, prefix: str | None = None) -> str:
@@ -537,7 +560,9 @@ def render_plugin_manifest(plan: PluginPlan, version: str) -> str:
 
 
 def render_marketplace_manifest(
-    plans: list[PluginPlan], version: str, source_base: str = "."
+    plans: Sequence[PluginPlan | CopilotPluginPlan],
+    version: str,
+    source_base: str = ".",
 ) -> str:
     """Render ``.claude-plugin/marketplace.json`` for the whole tree.
 
@@ -906,7 +931,10 @@ def _walk_package_files(package_src: Path) -> list[Path]:
 
 
 def build_plugins(
-    out_dir: Path, repo_root: Path, marketplace_root: Path | None = None
+    out_dir: Path,
+    repo_root: Path,
+    marketplace_root: Path | None = None,
+    copilot_out: Path | None = None,
 ) -> BuildResult:
     """Generate the whole marketplace tree at ``out_dir``.
 
@@ -925,6 +953,12 @@ def build_plugins(
             pointing into ``out_dir``, which must sit inside
             ``marketplace_root``. Only that one manifest file is
             written outside ``out_dir``; nothing else there is touched.
+        copilot_out: When set, also emit the GitHub Copilot CLI plugin
+            tree here (same safety rules as ``out_dir``; must not
+            overlap it). Its marketplace manifest goes to
+            ``.github/plugin/marketplace.json`` under
+            ``marketplace_root`` when that is set, else inside
+            ``copilot_out``.
 
     Raises:
         UnsafeOutputDirError: ``out_dir`` exists, is non-empty, and was
@@ -955,8 +989,16 @@ def build_plugins(
             "the MCP server and cannot be skipped."
         )
 
+    copilot_plans = None
+    if copilot_out is not None:
+        copilot_plans, copilot_source_base, copilot_manifest_path = (
+            _plan_copilot(out_dir, copilot_out, marketplace_root, plans)
+        )
+
     previous_lock = _read_previous_lock(out_dir)
     _prepare_output_dir(out_dir)
+    if copilot_out is not None:
+        _prepare_output_dir(copilot_out)
 
     # One prefix for the whole tree: `kitt` is the marketplace's only
     # MCP server, and `kitt-core` is the only plugin that declares it.
@@ -990,11 +1032,147 @@ def build_plugins(
     _write_text(out_dir / MARKER_NAME, render_marker(version))
     file_count += 3
 
+    copilot_result = None
+    if copilot_out is not None and copilot_plans is not None:
+        copilot_result = _write_copilot_tree(
+            copilot_out,
+            copilot_plans,
+            core_dir / PLUGIN_SERVER_DIRNAME,
+            catalog_root,
+            version,
+            copilot_source_base,
+            copilot_manifest_path,
+        )
+
     return BuildResult(
         out_dir=out_dir,
         marketplace_name=MARKETPLACE_NAME,
         version=version,
         plugins=plans,
+        file_count=file_count,
+        manifest_path=manifest_path,
+        copilot=copilot_result,
+    )
+
+
+def _plan_copilot(
+    out_dir: Path,
+    copilot_out: Path,
+    marketplace_root: Path | None,
+    plans: list[PluginPlan],
+) -> tuple[list[CopilotPluginPlan], str, Path]:
+    """Render every Copilot plugin in memory and check it, before any write."""
+    from .copilot_plugins import (
+        COPILOT_MANIFEST_DIR,
+        check_copilot_collisions,
+        copilot_tool_prefix,
+        plan_copilot_plugin,
+    )
+
+    a, b = out_dir.resolve(), copilot_out.resolve()
+    if a == b or a in b.parents or b in a.parents:
+        raise BuildPluginsError(
+            f"--copilot-out {b} must not overlap --out {a}: each tree is "
+            "wiped and rewritten on its own."
+        )
+
+    prefix = copilot_tool_prefix(MCP_SERVER_KEY)
+    copilot_plans = [
+        plan_copilot_plugin(plan, prefix, copilot_rewrite_tool_names)
+        for plan in plans
+    ]
+    problems = check_copilot_collisions(copilot_plans)
+    if problems:
+        raise PluginCollisionError(
+            "Name collisions across emitted Copilot plugins:\n"
+            + "\n".join(problems)
+            + "\nOn Copilot, commands ship as skills and share their namespace."
+        )
+
+    manifest_rel = Path(COPILOT_MANIFEST_DIR) / MARKETPLACE_MANIFEST_NAME
+    if marketplace_root is None:
+        return copilot_plans, ".", copilot_out / manifest_rel
+    root = marketplace_root.resolve()
+    try:
+        rel = b.relative_to(root)
+    except ValueError:
+        raise BuildPluginsError(
+            f"--copilot-out {b} must sit inside --marketplace-root {root}."
+        ) from None
+    if rel == Path("."):
+        return copilot_plans, ".", copilot_out / manifest_rel
+    return copilot_plans, f"./{rel.as_posix()}", root / manifest_rel
+
+
+def _write_copilot_tree(
+    copilot_out: Path,
+    copilot_plans: list[CopilotPluginPlan],
+    claude_server: Path,
+    catalog_root: Path,
+    version: str,
+    source_base: str,
+    manifest_path: Path,
+) -> CopilotBuildResult:
+    from .copilot_plugins import (
+        COPILOT_MANIFEST_DIR,
+        CopilotBuildResult,
+        copilot_tool_prefix,
+        copy_server_bundle,
+        render_copilot_mcp_config,
+        render_copilot_plugin_manifest,
+        render_copilot_readme,
+        write_copilot_plugin,
+    )
+
+    file_count = 0
+    for plan in copilot_plans:
+        plugin_dir = copilot_out / plan.name
+        file_count += write_copilot_plugin(plan, plugin_dir)
+        _write_text(
+            plugin_dir / COPILOT_MANIFEST_DIR / PLUGIN_MANIFEST_NAME,
+            render_copilot_plugin_manifest(
+                plan, version, MARKETPLACE_OWNER, PLUGIN_LICENSE
+            ),
+        )
+        file_count += 1
+
+    core = next(p for p in copilot_plans if p.pack == CORE_PACK)
+    core_dir = copilot_out / core.name
+    _write_text(
+        core_dir / MCP_CONFIG_NAME,
+        render_copilot_mcp_config(MCP_SERVER_KEY, BOOTSTRAP_SCRIPT_REL),
+    )
+    _write_text(
+        core_dir / BOOTSTRAP_SCRIPT_REL, render_bootstrap_script(), executable=True
+    )
+    file_count += 2
+    file_count += copy_server_bundle(
+        claude_server,
+        core_dir / PLUGIN_SERVER_DIRNAME,
+        catalog_root,
+        PLUGIN_RESOURCES_DIRNAME,
+        copilot_tool_prefix(MCP_SERVER_KEY),
+        copilot_rewrite_tool_names,
+    )
+
+    # Same entry shape as the Claude marketplace; the plans carry the
+    # same name/description/keywords fields render_marketplace_manifest reads.
+    _write_text(
+        manifest_path,
+        render_marketplace_manifest(copilot_plans, version, source_base),
+    )
+    _write_text(
+        copilot_out / "README.md",
+        render_copilot_readme(
+            copilot_plans, version, MARKETPLACE_NAME, core.name
+        ),
+    )
+    _write_text(copilot_out / MARKER_NAME, render_marker(version))
+    file_count += 3
+
+    return CopilotBuildResult(
+        out_dir=copilot_out,
+        plugins=copilot_plans,
         file_count=file_count,
         manifest_path=manifest_path,
     )
@@ -1077,6 +1255,20 @@ def format_build_report(result: BuildResult) -> str:
         result.manifest_path, result.out_dir
     ):
         lines.append(f"  marketplace manifest: {result.manifest_path}")
+    if result.copilot is not None:
+        cp = result.copilot
+        lines.append(f"Wrote Copilot CLI plugins to {cp.out_dir}")
+        for cplan in cp.plugins:
+            parts = [
+                _count(len(cplan.agents), "agent"),
+                _count(len(cplan.skills), "skill"),
+            ]
+            parts = [part for part in parts if part]
+            suffix = " + bundled MCP server" if cplan.pack == CORE_PACK else ""
+            lines.append(f"    {cplan.name}: {', '.join(parts)}{suffix}")
+        lines.append(f"  files: {cp.file_count}")
+        if not _is_within(cp.manifest_path, cp.out_dir):
+            lines.append(f"  marketplace manifest: {cp.manifest_path}")
     return "\n".join(lines)
 
 

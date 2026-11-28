@@ -3,6 +3,7 @@
 from pathlib import Path
 
 from kitt.conversion_manifest import (
+    AGENT_TIERS,
     COMMAND_TIERS,
     EXPLICIT_INVOCATION_ONLY_COMMANDS,
     SKILL_WRAPPER_COMMANDS,
@@ -90,6 +91,17 @@ class TestManifestMatchesCatalog:
             | set(COMMAND_TIERS["tier3"])
         )
         assert classified - _catalog_command_names() == set()
+
+    def test_every_catalog_agent_is_classified(self):
+        """Same failure mode as commands: an unlisted agent defaults to
+        tier 3 and silently drops out of the Copilot plugin tree."""
+        catalog_agents = {p.stem for p in CATALOG_DIR.glob("*/agents/kitt-*.md")}
+        classified = (
+            set(AGENT_TIERS["tier1"])
+            | set(AGENT_TIERS["tier2"])
+            | set(AGENT_TIERS["tier3"])
+        )
+        assert catalog_agents - classified == set()
 
     def test_explicit_invocation_only_commands_exist(self):
         """The set was derived from a ``kitt-consider-`` prefix until the
