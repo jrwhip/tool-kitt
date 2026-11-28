@@ -156,6 +156,22 @@ def build_parser() -> argparse.ArgumentParser:
             "root to host the marketplace from git; --out must sit inside DIR."
         ),
     )
+    build_parser_.add_argument(
+        "--copilot-out",
+        metavar="DIR",
+        default=None,
+        help=(
+            "Output directory for the GitHub Copilot CLI plugin tree "
+            "(default: a sibling of --out named <out>-copilot). Same wipe "
+            "rules as --out. With --marketplace-root, its manifest goes to "
+            ".github/plugin/marketplace.json under that root."
+        ),
+    )
+    build_parser_.add_argument(
+        "--no-copilot",
+        action="store_true",
+        help="Emit only the Claude Code tree.",
+    )
 
     learnings_parser = subparsers.add_parser(
         "learnings",
@@ -259,10 +275,19 @@ def _run_build_plugins(args: argparse.Namespace) -> int:
             if args.marketplace_root
             else None
         )
+        out = Path(args.out).expanduser().resolve()
+        copilot_out = None
+        if not args.no_copilot:
+            copilot_out = (
+                Path(args.copilot_out).expanduser().resolve()
+                if args.copilot_out
+                else out.parent / f"{out.name}-copilot"
+            )
         result = build_plugins(
-            Path(args.out).expanduser().resolve(),
+            out,
             find_repo_root(),
             marketplace_root=marketplace_root,
+            copilot_out=copilot_out,
         )
     except BuildPluginsError as e:
         print(f"Error: {e}", file=sys.stderr)

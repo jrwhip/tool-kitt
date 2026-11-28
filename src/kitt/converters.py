@@ -253,14 +253,15 @@ def _skill_wrapper_body(resource_name: str, original_body: str) -> str:
     The Claude originals are one-liners like ``Invoke the
     create-agent-skills skill for: $ARGUMENTS`` executed via the Skill
     tool (``allowed-tools: Skill(...)``). Copilot has no Skill tool, but
-    the wrapped skill itself is installed natively under
-    ``~/.copilot/skills/``, so the generated body points straight at it.
+    the wrapped skill itself ships as a native Agent Skill in the KITT
+    Copilot plugins, so the generated body points straight at it by
+    name. No install path is named: a plugin install does not put it
+    under ``~/.copilot/skills/``.
     """
     skill_name = SKILL_WRAPPER_COMMANDS[resource_name]["skill"]
     takes_args = "$ARGUMENTS" in original_body
     lines = [
-        f"Load and follow the `/{skill_name}` Agent Skill "
-        f"(installed at `~/.copilot/skills/{skill_name}/`).",
+        f"Load and follow the `/{skill_name}` Agent Skill.",
     ]
     if takes_args:
         lines.append(

@@ -1,0 +1,17 @@
+{
+  "mcpServers": {
+    "kitt": {
+      "type": "stdio",
+      "command": "bash",
+      "args": [
+        "${PLUGIN_ROOT}/scripts/bootstrap-serve.sh"
+      ],
+      "env": {
+        "KITT_PLUGIN_ROOT": "${PLUGIN_ROOT}"
+      },
+      "tools": [
+        "*"
+      ]
+    }
+  }
+}

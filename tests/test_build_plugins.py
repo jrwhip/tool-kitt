@@ -889,3 +889,221 @@ class TestCommittedTreeIsCurrent:
             check=False,
         )
         assert result.returncode == 0, result.stderr
+
+
+# ---------------------------------------------------------------------------
+# The GitHub Copilot CLI tree
+# ---------------------------------------------------------------------------
+
+COPILOT_MANIFEST_REL = Path(".github") / "plugin"
+
+
+@pytest.fixture(scope="module")
+def copilot_hosted(tmp_path_factory: pytest.TempPathFactory) -> BuildResult:
+    """A hosted build of both trees, the layout this repo commits."""
+    root = tmp_path_factory.mktemp("copilot-repo")
+    return build_plugins(
+        root / "plugins",
+        REPO_ROOT,
+        marketplace_root=root,
+        copilot_out=root / "plugins-copilot",
+    )
+
+
+@pytest.fixture(scope="module")
+def copilot_dir(copilot_hosted: BuildResult) -> Path:
+    assert copilot_hosted.copilot is not None
+    return copilot_hosted.copilot.out_dir
+
+
+def _catalog_components(kind: str) -> list[tuple[str, Path]]:
+    """(plugin name, source) for every catalog command or agent."""
+    return [
+        (plugin_name_for_pack(p.parent.parent.name), p)
+        for p in sorted(CATALOG_ROOT.glob(f"*/{kind}/*.md"))
+    ]
+
+
+class TestCopilotTree:
+    """The converters are wired into the build, and the output is exactly
+    what they produce: no more, no less, no hand-written drift."""
+
+    def test_same_plugins_as_the_claude_tree(
+        self, copilot_hosted: BuildResult, copilot_dir: Path
+    ):
+        claude = [p.name for p in copilot_hosted.plugins]
+        assert copilot_hosted.copilot is not None
+        assert [p.name for p in copilot_hosted.copilot.plugins] == claude
+        for name in claude:
+            manifest = _read_json(
+                copilot_dir / name / COPILOT_MANIFEST_REL / "plugin.json"
+            )
+            assert manifest["name"] == name
+            assert manifest["version"] == to_semver(__version__)
+            assert not (copilot_dir / name / ".claude-plugin").exists()
+
+    def test_agents_are_the_converter_output(self, copilot_dir: Path):
+        from kitt.build_plugins import copilot_rewrite_tool_names
+        from kitt.converters import is_convertible, to_copilot_agent
+
+        emitted = 0
+        for plugin, source in _catalog_components("agents"):
+            dest = copilot_dir / plugin / "agents" / f"{source.stem}.agent.md"
+            if not is_convertible(source.stem, "agent", cli="copilot"):
+                assert not dest.exists(), dest
+                continue
+            expected = copilot_rewrite_tool_names(
+                to_copilot_agent(source.read_text(encoding="utf-8"), source.stem)
+            )
+            assert dest.read_text(encoding="utf-8") == expected, dest
+            emitted += 1
+        assert emitted >= 18
+
+    def test_commands_ship_as_converter_generated_skills(self, copilot_dir: Path):
+        from kitt.build_plugins import copilot_rewrite_tool_names
+        from kitt.converters import is_convertible, to_copilot_skill
+
+        emitted = skipped = 0
+        for plugin, source in _catalog_components("commands"):
+            dest = copilot_dir / plugin / "skills" / source.stem / "SKILL.md"
+            if not is_convertible(source.stem, "command", cli="copilot"):
+                assert not dest.exists(), dest
+                skipped += 1
+                continue
+            expected = copilot_rewrite_tool_names(
+                to_copilot_skill(source.read_text(encoding="utf-8"), source.stem)
+            )
+            assert dest.read_text(encoding="utf-8") == expected, dest
+            emitted += 1
+        assert emitted >= 15
+        assert skipped >= 5, "the kitt-configure-* commands are Claude-only"
+
+    def test_catalog_skills_carry_only_the_tool_rename(self, copilot_dir: Path):
+        from kitt.build_plugins import copilot_rewrite_tool_names
+
+        checked = 0
+        for pack_dir in sorted(CATALOG_ROOT.iterdir()):
+            for dirname in ("skills", "scripts", "templates", "data"):
+                for source in sorted((pack_dir / dirname).rglob("*")):
+                    if not source.is_file() or source.name in EXCLUDED_FILE_NAMES:
+                        continue
+                    rel = source.relative_to(pack_dir)
+                    if any(p.startswith(".") or p == "__pycache__" for p in rel.parts):
+                        continue
+                    dest = copilot_dir / plugin_name_for_pack(pack_dir.name) / rel
+                    if source.suffix.lower() == ".md":
+                        expected = copilot_rewrite_tool_names(
+                            source.read_text(encoding="utf-8")
+                        ).encode("utf-8")
+                    else:
+                        expected = source.read_bytes()
+                    assert dest.read_bytes() == expected, dest
+                    checked += 1
+        assert checked > 150
+
+    def test_claude_hook_source_is_not_shipped(self, copilot_dir: Path):
+        assert not list(copilot_dir.glob("*/hooks"))
+
+    def test_no_claude_form_tool_name_survives(self, copilot_dir: Path):
+        offenders = []
+        for path in copilot_dir.rglob("*.md"):
+            text = path.read_text(encoding="utf-8")
+            if re.search(r"mcp__kitt__[a-z]|mcp__plugin_kitt-core_kitt__", text):
+                offenders.append(str(path))
+        assert not offenders, offenders[:5]
+
+    def test_the_tool_rename_fired(self, copilot_dir: Path):
+        agent = copilot_dir / "kitt-crew" / "agents" / "kitt-crew-auditor.agent.md"
+        assert f"{MCP_SERVER_KEY}/" in agent.read_text(encoding="utf-8")
+
+    def test_only_kitt_core_declares_the_server(self, copilot_dir: Path):
+        configs = sorted(copilot_dir.glob("*/.mcp.json"))
+        assert [p.parent.name for p in configs] == ["kitt-core"]
+        server = _read_json(configs[0])["mcpServers"][MCP_SERVER_KEY]
+        assert server["command"] == "bash"
+        assert server["args"] == ["${PLUGIN_ROOT}/scripts/bootstrap-serve.sh"]
+        assert server["env"] == {"KITT_PLUGIN_ROOT": "${PLUGIN_ROOT}"}
+        assert (copilot_dir / "kitt-core" / "scripts" / "bootstrap-serve.sh").is_file()
+
+    def test_server_bundle_and_lock_match_the_claude_tree(
+        self, copilot_hosted: BuildResult, copilot_dir: Path
+    ):
+        claude_server = copilot_hosted.out_dir / "kitt-core" / "server"
+        copilot_server = copilot_dir / "kitt-core" / "server"
+        assert (copilot_server / SERVER_LOCK_NAME).read_bytes() == (
+            claude_server / SERVER_LOCK_NAME
+        ).read_bytes()
+        assert (copilot_server / "src" / "kitt" / "server.py").is_file()
+
+    def test_marketplace_lands_under_github_plugin(
+        self, copilot_hosted: BuildResult, copilot_dir: Path
+    ):
+        root = copilot_dir.parent
+        assert copilot_hosted.copilot is not None
+        manifest_path = root / COPILOT_MANIFEST_REL / "marketplace.json"
+        assert copilot_hosted.copilot.manifest_path == manifest_path
+        manifest = _read_json(manifest_path)
+        assert manifest["name"] == MARKETPLACE_NAME
+        for entry in manifest["plugins"]:
+            assert entry["source"] == f"./plugins-copilot/{entry['name']}"
+            plugin = root / entry["source"]
+            assert (plugin / COPILOT_MANIFEST_REL / "plugin.json").is_file()
+
+    def test_the_claude_tree_is_unchanged_by_the_copilot_build(
+        self, copilot_hosted: BuildResult, hosted: BuildResult
+    ):
+        assert _tree_bytes(copilot_hosted.out_dir) == _tree_bytes(hosted.out_dir)
+
+    def test_refuses_overlapping_output_dirs(self, tmp_path: Path):
+        out = tmp_path / "plugins"
+        with pytest.raises(BuildPluginsError, match="must not overlap"):
+            build_plugins(out, REPO_ROOT, copilot_out=out / "copilot")
+        assert not out.exists()
+
+    def test_refuses_an_unmarked_copilot_dir(self, tmp_path: Path):
+        target = tmp_path / "copilot"
+        target.mkdir()
+        (target / "keep.txt").write_text("x", encoding="utf-8")
+        with pytest.raises(UnsafeOutputDirError):
+            build_plugins(tmp_path / "plugins", REPO_ROOT, copilot_out=target)
+        assert (target / "keep.txt").is_file()
+
+    def test_report_names_the_copilot_tree(self, copilot_hosted: BuildResult):
+        report = format_build_report(copilot_hosted)
+        assert "Copilot CLI plugins" in report
+        assert "kitt-crew: 6 agents, 1 skill" in report
+
+
+class TestCommittedCopilotTreeIsCurrent:
+    """The Copilot twin of :class:`TestCommittedTreeIsCurrent`."""
+
+    def test_committed_copilot_plugins_match_a_fresh_build(self, tmp_path: Path):
+        committed = REPO_ROOT / "plugins-copilot"
+        committed_manifest = REPO_ROOT / COPILOT_MANIFEST_REL / "marketplace.json"
+        if not (committed / MARKER_NAME).is_file():
+            pytest.skip("this checkout does not host a committed plugins-copilot/ tree")
+
+        root = tmp_path / "repo"
+        result = build_plugins(
+            root / "plugins",
+            REPO_ROOT,
+            marketplace_root=root,
+            copilot_out=root / "plugins-copilot",
+        )
+        assert result.copilot is not None
+
+        fresh = _tree_bytes(result.copilot.out_dir)
+        stale = _tree_bytes(committed)
+        assert sorted(fresh) == sorted(stale), (
+            "committed plugins-copilot/ has a different file set than a fresh "
+            f"build; rerun `{CLI_PROG} build-plugins --out plugins "
+            "--marketplace-root .`"
+        )
+        lock_rel = f"{server_plugin_name()}/server/{SERVER_LOCK_NAME}"
+        changed = [
+            rel for rel in fresh if rel != lock_rel and fresh[rel] != stale[rel]
+        ]
+        assert not changed, f"committed plugins-copilot/ is stale: {changed[:10]}"
+        assert result.copilot.manifest_path.read_bytes() == (
+            committed_manifest.read_bytes()
+        )
