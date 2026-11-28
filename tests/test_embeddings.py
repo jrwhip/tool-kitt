@@ -40,6 +40,12 @@ from kitt.tools._embeddings import (  # noqa: E402 - import after skip
     save_sidecar,
 )
 
+# The fixture entries carry fixed dates (2026-05-13), and learnings_search
+# drops entries older than max_age_days (default 180) against the real
+# clock. Without this, the search tests start failing once the fixture
+# date ages past the default window.
+NO_AGE_LIMIT = 365_000
+
 # -----------------------------------------------------------------------------
 # Fake embedder: deterministic synthetic vectors for fast tests
 # -----------------------------------------------------------------------------
@@ -576,6 +582,7 @@ class TestLearningsSearchWithSemantic:
             encoding="utf-8",
         )
         result = await learnings.learnings_search(
+            max_age_days=NO_AGE_LIMIT,
             req_id="", stack_tags=["spring-boot"], req_summary=""
         )
         assert "First" in result
@@ -600,6 +607,7 @@ class TestLearningsSearchWithSemantic:
         sidecar_path = learnings_workspace / EMBEDDINGS_SIDECAR_FILENAME
         assert not sidecar_path.exists()
         result = await learnings.learnings_search(
+            max_age_days=NO_AGE_LIMIT,
             req_id="",
             stack_tags=["spring-boot"],  # ensures determinstic hit too
             req_summary="any free-text summary triggers the semantic path",
@@ -627,6 +635,7 @@ class TestLearningsSearchWithSemantic:
         # path is silently skipped; deterministic-only returns based
         # on stack mismatch (no python tag on the entry) -> empty.
         result = await learnings.learnings_search(
+            max_age_days=NO_AGE_LIMIT,
             req_id="",
             stack_tags=["python"],
             req_summary="how should I handle exceptions in service methods?",
@@ -643,6 +652,7 @@ class TestLearningsSearchWithSemantic:
             encoding="utf-8",
         )
         result = await learnings.learnings_search(
+            max_age_days=NO_AGE_LIMIT,
             req_id="",
             stack_tags=["spring-boot"],
             req_summary="any related summary text",
@@ -794,6 +804,7 @@ class TestRealModelCrossStackMatch:
         # FastAPI REQ; the entry has no python/fastapi tag, so the
         # deterministic filter alone returns nothing.
         deterministic_only = await learnings.learnings_search(
+            max_age_days=NO_AGE_LIMIT,
             req_id="",
             stack_tags=["python", "fastapi"],
             req_summary="",
@@ -807,6 +818,7 @@ class TestRealModelCrossStackMatch:
         # match is strong: both reference exception handling in
         # service methods.
         with_semantic = await learnings.learnings_search(
+            max_age_days=NO_AGE_LIMIT,
             req_id="",
             stack_tags=["python", "fastapi"],
             req_summary=(

@@ -1,0 +1,60 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  tests:
+    name: pytest (Python ${{ matrix.python-version }})
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        python-version: ["3.10", "3.11", "3.12"]
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: astral-sh/setup-uv@v6
+        with:
+          python-version: ${{ matrix.python-version }}
+          enable-cache: true
+
+      # --all-extras so the embeddings/bedrock tests run instead of
+      # skipping; --locked fails the job if uv.lock lags pyproject.toml.
+      - name: Install
+        run: uv sync --locked --all-extras
+
+      # `slow` tests download the real embedding model; they stay opt-in.
+      - name: Run tests
+        run: uv run pytest -m "not slow"
+
+  plugin-drift:
+    name: plugins/ matches catalog
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: astral-sh/setup-uv@v6
+        with:
+          enable-cache: true
+
+      - name: Install
+        run: uv sync --locked --extra dev
+
+      # Rebuilds plugins/ into a scratch dir and demands byte equality with
+      # the committed tree and marketplace.json, then checks the committed
+      # server lock. On failure, run
+      # `uv run kitt build-plugins --out plugins --marketplace-root .`
+      # and commit the result.
+      - name: Check committed plugins/ is current
+        run: uv run pytest -v tests/test_build_plugins.py::TestCommittedTreeIsCurrent
