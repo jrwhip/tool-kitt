@@ -4,7 +4,10 @@ dynamic = ["version"]
 description = "KITT: a right-sized agent harness for Claude Code (MCP tools, skills, agents, commands)"
 readme = "README.md"
 license = "MIT"
-requires-python = ">=3.10"
+# Same range as the bundled server (kitt.build_plugins.SERVER_REQUIRES_PYTHON,
+# held equal by tests/test_build_plugins.py): the `embeddings` extra pulls in
+# onnxruntime, which ships wheels only, and the lock has none past CPython 3.14.
+requires-python = ">=3.10,<3.15"
 authors = [
     { name = "Jared Whipple" }
 ]
@@ -19,6 +22,8 @@ classifiers = [
     "Programming Language :: Python :: 3.10",
     "Programming Language :: Python :: 3.11",
     "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Programming Language :: Python :: 3.14",
     "Topic :: Software Development :: Libraries :: Python Modules",
 ]
 dependencies = [

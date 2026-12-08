@@ -55,7 +55,8 @@ shows what each pack adds to a session's context.
 
 `kitt-core` runs its MCP server through [uv](https://docs.astral.sh/uv/).
 uv is a static binary, installs into your user profile, needs no admin
-rights, and provisions its own Python. The server ships a `uv.lock`, so
+rights, and picks a Python the server supports (3.10 through 3.14),
+downloading one if none is installed. The server ships a `uv.lock`, so
 the first launch installs exactly the pinned versions.
 
 - Windows: `powershell -c "irm https://astral.sh/uv/install.ps1 | iex"`,
