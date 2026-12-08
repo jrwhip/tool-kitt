@@ -411,7 +411,6 @@ class TestCatalogHookManifests:
             "capture-skill-trigger",
             "git-branch-guard",
             "prompt-log",
-            "skill-usage",
             "token-usage",
         }
 
@@ -426,7 +425,7 @@ class TestCatalogHookManifests:
         capture-skill-trigger (a separate handler, a separate `agentStop`
         transcript format) was retired along with the rest of KITT's
         Copilot surface, so its manifest no longer declares a `copilot`
-        target either. `skill-usage` is here for the telemetry flavor of
+        target either. `token-usage` is here for the telemetry flavor of
         the same rule: its handler parses Claude Code's transcript shape,
         and a counter that silently returns zero on another CLI is worse
         than a documented gap, because the report still reads as
@@ -436,7 +435,6 @@ class TestCatalogHookManifests:
             "capture-skill-trigger",
             "git-branch-guard",
             "prompt-log",
-            "skill-usage",
             "token-usage",
         ):
             spec = find_hook_manifest(CATALOG_HOOKS, name)
@@ -456,17 +454,16 @@ class TestCatalogHookManifests:
                 assert register_hook(spec, cli, project)[0] == "registered"
                 assert register_hook(spec, cli, project)[0] == "unchanged"
 
-        # All four Stop hooks coexist; none displaced another.
+        # All three Stop hooks coexist; none displaced another.
         settings = json.loads(
             (project / ".claude" / "settings.json").read_text(encoding="utf-8")
         )
         stop_commands = [
             h["command"] for e in settings["hooks"]["Stop"] for h in e["hooks"]
         ]
-        assert len(stop_commands) == 4
+        assert len(stop_commands) == 3
         assert any("capture-skill-trigger-hook.py" in c for c in stop_commands)
         assert any("prompt-log-hook.py" in c for c in stop_commands)
-        assert any("skill-usage-hook.py" in c for c in stop_commands)
         assert any("token-usage-hook.py" in c for c in stop_commands)
         assert "PreToolUse" in settings["hooks"]
 
@@ -484,7 +481,6 @@ class TestCatalogHookManifests:
         commands = REPO_ROOT / "catalog" / "_core" / "commands"
         for fname, cli, hook in [
             ("kitt-configure-capture-skill-hook.md", "claude", "capture-skill-trigger"),
-            ("kitt-configure-skill-usage-hook.md", "claude", "skill-usage"),
             ("kitt-configure-token-usage-hook.md", "claude", "token-usage"),
         ]:
             text = (commands / fname).read_text(encoding="utf-8")

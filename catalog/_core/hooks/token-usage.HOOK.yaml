@@ -1,7 +1,7 @@
 # Attribute per-tool token usage for a Claude Code session into a durable
 # sidecar, so cost is measurable instead of estimated after the fact.
 #
-# Claude-only on purpose, same rule as skill-usage: the handler parses
+# Claude-only on purpose: the handler parses
 # Claude Code's transcript JSONL shape (per-turn `usage` objects joined
 # to `tool_use`/`tool_result` blocks). A counter that silently records
 # zero on another CLI is worse than a documented gap. The companion

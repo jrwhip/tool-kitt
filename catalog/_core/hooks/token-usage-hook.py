@@ -65,7 +65,7 @@ figures.
 Silent no-op when: the payload is unparseable, the transcript is missing,
 or the sidecar cannot be written. Safe to register globally.
 
-Install (settings.json), or mirror the skill-usage-hook registration:
+Install (settings.json), or run /kitt-configure-token-usage-hook:
 
   {"hooks": {"Stop": [{"matcher": "",
     "hooks": [{"type": "command",
@@ -123,7 +123,8 @@ def load_transcript(path: str) -> list[dict[str, Any]]:
 
 def _msg(entry: dict[str, Any]) -> dict[str, Any]:
     """The message body -- nested under 'message' on real transcripts,
-    tolerated flat as well (see skill-usage-hook for why)."""
+    tolerated flat as well: across 40 real transcripts, every line carried
+    `message.role` and none a top-level `role`."""
     m = entry.get("message")
     return m if isinstance(m, dict) else entry
 
