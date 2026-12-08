@@ -25,8 +25,9 @@ generated tree.
 - T9 conversion_manifest.py's tier tables agree with the ledger.
 
 T8 (per-harness routing evals with ``expected_role`` fixtures) is not
-implemented yet: routing fixtures still name skills, which is correct
-while every primary is a kitt artifact.
+implemented yet: routing fixtures still name catalog skills. Where a
+role's Claude Code primary is external, fixtures name the kitt artifact
+in its chain (see docs/role-registry.md).
 """
 
 from __future__ import annotations
@@ -120,9 +121,17 @@ class TestRegistryIsValid:
         for role_id in REGISTRY.roles:
             for harness in HARNESSES:
                 assert REGISTRY.render(role_id, "display", harness)
-                assert REGISTRY.render(role_id, "chain", harness).startswith(
-                    ("Use ", "Not available")
-                )
+                chain = REGISTRY.render(role_id, "chain", harness)
+                primary = REGISTRY.primary(role_id, harness)
+                if REGISTRY.effective_kind(primary) == "docs":
+                    # A docs primary states a fact as its own sentence.
+                    text = (primary.text or "").strip()
+                    assert chain.startswith(text[:1].upper() + text[1:]), (
+                        role_id,
+                        harness,
+                    )
+                else:
+                    assert chain.startswith("Use "), (role_id, harness)
 
     def test_every_catalog_component_is_in_the_ledger(self):
         from kitt.roles import scan_catalog_artifacts
@@ -131,7 +140,7 @@ class TestRegistryIsValid:
         assert set(found) <= set(REGISTRY.artifacts)
 
     def test_agents_carry_their_dispatch_names(self):
-        assert REGISTRY.artifacts["kitt-skill-auditor"].dispatch == "skill-auditor"
+        assert REGISTRY.artifacts["code-simplifier"].dispatch == "code-simplifier"
         assert REGISTRY.artifacts["kitt-crew-auditor"].dispatch == "crew-auditor"
 
     def test_hooks_own_their_handler_and_extra_files(self):
@@ -279,23 +288,43 @@ class TestResolution:
     @pytest.mark.parametrize(
         ("token", "harness", "expected"),
         [
-            ("{{role:skill-authoring}}", "claude", "`kitt-create-agent-skills`"),
-            ("{{role:skill-authoring|display}}", "copilot", "`kitt-create-agent-skills`"),
-            ("{{role:skill-authoring|invoke}}", "copilot", "/kitt-create-agent-skills"),
-            ("{{role:skill-authoring|ref:skill}}", "claude", "kitt-create-agent-skills"),
-            ("{{role:skill-audit|ref:agent}}", "claude", "skill-auditor"),
-            ("{{role:skill-audit}}", "copilot", "`skill-auditor`"),
-            ("{{role:plan-execution}}", "claude", "`/kitt-run-plan`"),
-            ("{{role:plan-execution|ref}}", "claude", "kitt-run-plan"),
+            (
+                "{{role:skill-authoring}}",
+                "claude",
+                "`skill-creator` (from the `skill-creator@claude-plugins-official` plugin)",
+            ),
+            ("{{role:skill-authoring|display}}", "copilot", "`kitt-cross-harness-authoring`"),
+            ("{{role:skill-authoring|invoke}}", "copilot", "/kitt-cross-harness-authoring"),
+            ("{{role:skill-authoring|invoke}}", "claude", "/skill-creator:skill-creator"),
+            ("{{role:skill-authoring|ref:skill}}", "claude", "skill-creator:skill-creator"),
+            ("{{role:skill-authoring|ref:skill}}", "copilot", "kitt-cross-harness-authoring"),
+            (
+                "{{role:skill-authoring|install}}",
+                "claude",
+                "/plugin install skill-creator@claude-plugins-official",
+            ),
+            ("{{role:skill-audit|ref:agent}}", "claude", "skill-reviewer"),
+            ("{{role:skill-audit}}", "copilot", "`kitt-cross-harness-authoring`"),
+            ("{{role:simplify}}", "claude", "`/simplify`"),
+            ("{{role:simplify|ref:agent}}", "copilot", "code-simplifier"),
+            ("{{role:code-review|invoke}}", "copilot", "/review"),
+            ("{{role:planning}}", "claude", "plan mode"),
+            ("{{role:planning|invoke}}", "copilot", "Shift+Tab"),
+            ("{{role:prompt-log-registration|ref}}", "claude", "kitt-configure-prompt-log"),
             (
                 "{{role:skill-capture|install}}",
                 "claude",
-                "/plugin install kitt-meta@kitt-marketplace",
+                "/plugin install kitt-core@kitt-marketplace",
             ),
             (
                 "{{role:skill-capture|install}}",
                 "copilot",
-                "copilot plugin install kitt-meta@kitt-marketplace",
+                "copilot plugin install kitt-core@kitt-marketplace",
+            ),
+            (
+                "{{role:skill-usage-telemetry}}",
+                "copilot",
+                "not available on Copilot CLI; no built-in or kitt tool counts skill use there",
             ),
             ("{{role:handoff|chain}}", "claude", "Use `kitt-whats-next`."),
             (
@@ -449,9 +478,7 @@ NON_ARTIFACT_PREFIXES: dict[str, str] = {
     "kitt-golden-": "evals/ fixture package names and run ids",
 }
 
-ILLUSTRATIVE_SKILL_REFS: dict[str, str] = {
-    "build-macos-apps": "kitt-create-plans/README.md: a hypothetical domain skill",
-}
+ILLUSTRATIVE_SKILL_REFS: dict[str, str] = {}
 
 SCANNED_SUFFIXES = {
     ".md", ".py", ".yaml", ".yml", ".sh", ".json", ".jsonl", ".toml", ".mjs", ".html",
@@ -669,17 +696,13 @@ class TestPerTreeClosure:
 
 RAW_PROVIDER_ALLOWLIST: dict[tuple[str, str], str] = {
     (
-        "catalog/_core/skills/kitt-create-slash-commands/references/patterns.md",
-        "/security-review",
-    ): "an example custom command named security-review, not the built-in",
+        "catalog/_core/agents/code-simplifier.md",
+        "code-simplifier",
+    ): "the vendored copy's own name and provenance note, not a hand-off",
     (
-        "catalog/_core/skills/kitt-create-slash-commands/references/patterns.md",
-        "/review",
-    ): "an example custom command named review, not the built-in",
-    (
-        "catalog/_core/skills/kitt-create-subagents/references/context-management.md",
-        "code-architect",
-    ): "an example subagent definition, not the feature-dev agent",
+        "catalog/_core/agents/code-simplifier.md",
+        "/simplify",
+    ): "the provenance note saying why the copy ships to Copilot only",
 }
 
 

@@ -1,5 +1,7 @@
 """Tests for format converters."""
 
+import pytest
+
 from kitt.converters import (
     COPILOT_ARGUMENTS_PHRASE,
     parse_claude,
@@ -187,21 +189,50 @@ class TestToCopilotSkill:
         assert "~/.copilot/skills/foo/" in result
         assert "~/.claude/" not in result
 
-    def test_consider_command_gets_disable_model_invocation(self):
-        content = "---\ndescription: d\n---\nBody"
-        parsed = parse_claude(to_copilot_skill(content, "kitt-consider"))
-        assert parsed.frontmatter["disable-model-invocation"] is True
+    # The live catalog lists no explicit-invocation-only commands and no
+    # Skill-tool wrappers since 2026-12-08, so these tests install a
+    # synthetic entry to keep the converter's handling of both covered.
 
-    def test_wrapper_body_rewritten_to_native_skill_invocation(self):
+    @pytest.fixture
+    def explicit_only(self, monkeypatch: pytest.MonkeyPatch) -> str:
+        monkeypatch.setattr(
+            "kitt.converters.EXPLICIT_INVOCATION_ONLY_COMMANDS",
+            frozenset({"kitt-lens", "kitt-capture-alias", "kitt-hook-alias"}),
+        )
+        return "kitt-lens"
+
+    @pytest.fixture
+    def wrappers(self, monkeypatch: pytest.MonkeyPatch, explicit_only: str) -> None:
+        from kitt.conversion_manifest import SKILL_WRAPPER_COMMANDS
+
+        monkeypatch.setitem(
+            SKILL_WRAPPER_COMMANDS,
+            "kitt-capture-alias",
+            {"role": "skill-capture", "description": "Capture knowledge as a skill"},
+        )
+        monkeypatch.setitem(
+            SKILL_WRAPPER_COMMANDS,
+            "kitt-hook-alias",
+            {"role": "hook-authoring", "description": "Author hooks"},
+        )
+
+    def test_explicit_only_command_gets_disable_model_invocation(self, explicit_only):
+        content = "---\ndescription: d\n---\nBody"
+        parsed = parse_claude(to_copilot_skill(content, explicit_only))
+        assert parsed.frontmatter["disable-model-invocation"] is True
+        other = parse_claude(to_copilot_skill(content, "kitt-other"))
+        assert "disable-model-invocation" not in other.frontmatter
+
+    def test_wrapper_body_rewritten_to_native_skill_invocation(self, wrappers):
         content = (
             "---\ndescription: Create or edit Claude Code skills\n"
-            "allowed-tools: Skill(kitt-create-agent-skills)\n"
+            "allowed-tools: Skill(kitt-capture-skill)\n"
             "argument-hint: [skill description or requirements]\n---\n"
-            "Invoke the create-agent-skills skill for: $ARGUMENTS"
+            "Invoke the capture-skill skill for: $ARGUMENTS"
         )
-        result = to_copilot_skill(content, "kitt-create-agent-skill")
+        result = to_copilot_skill(content, "kitt-capture-alias")
         parsed = parse_claude(result)
-        assert "/kitt-create-agent-skills" in parsed.body
+        assert "/kitt-capture-skill" in parsed.body
         assert "$ARGUMENTS" not in result
         assert "Skill(" not in result
         assert "Claude Code" not in result
@@ -209,11 +240,11 @@ class TestToCopilotSkill:
         # argument-hint still carried over for the wrapper.
         assert parsed.frontmatter["argument-hint"] == "[skill description or requirements]"
 
-    def test_wrapper_without_arguments_has_no_argument_phrase(self):
+    def test_wrapper_without_arguments_has_no_argument_phrase(self, wrappers):
         content = (
-            "---\ndescription: d\nallowed-tools: Skill(kitt-create-hooks)\n---\n"
-            "Invoke the create-hooks skill."
+            "---\ndescription: d\nallowed-tools: Skill(x)\n---\n"
+            "Invoke the hook-authoring skill."
         )
-        result = to_copilot_skill(content, "kitt-create-hook")
-        assert "/kitt-create-hooks" in result
+        result = to_copilot_skill(content, "kitt-hook-alias")
+        assert "/kitt-cross-harness-authoring" in result
         assert COPILOT_ARGUMENTS_PHRASE not in result

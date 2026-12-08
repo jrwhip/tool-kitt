@@ -7,35 +7,33 @@ description: Capture hard-won knowledge as a reusable skill so it is not re-deri
 **Before proceeding, identify which agent you are:**
 - **I am Claude Code** → use the [CLAUDE] paths
 - **I am GitHub Copilot** → use the [COPILOT] paths (Copilot no longer reads user-level `~/.claude/` paths; removed in Copilot CLI v1.0.36)
-- **I am Gemini CLI** → use the [GEMINI] paths
 
-Instructions without markers apply to all agents.
+Instructions without markers apply to both.
 </agent_identification>
 
 <cli_paths>
-| Resource | [CLAUDE] | [COPILOT] | [GEMINI] |
-|----------|----------|-----------|----------|
-| User-level skills | `~/.claude/skills/` | `~/.copilot/skills/` | `~/.gemini/skills/` |
-| Project-level skills | `<project-root>/.claude/skills/` | `<project-root>/.github/skills/` (`.claude/skills/` also read) | `<project-root>/.gemini/skills/` |
-| User-level commands | `~/.claude/commands/` | none; a skill in `~/.copilot/skills/` is already `/`-invocable | `~/.gemini/commands/` |
+| Resource | [CLAUDE] | [COPILOT] |
+|----------|----------|-----------|
+| User-level skills | `~/.claude/skills/` | `~/.copilot/skills/` |
+| Project-level skills | `<project-root>/.claude/skills/` | `<project-root>/.github/skills/` (`.claude/skills/` also read) |
 
-Throughout this skill, `SKILLS_HOME` means the user-level skills row for your CLI, and `COMMANDS_HOME` means the user-level commands row.
+Throughout this skill, `SKILLS_HOME` means the user-level skills row for your CLI. A skill is `/`-invocable on both CLIs, so a captured skill needs no separate command.
 </cli_paths>
 
 <objective>
 Turn a problem that just took significant effort to solve into a reusable skill, or an update to an existing one, so the durable knowledge is preserved and callable later instead of rediscovered from scratch. The unit of value is the lesson, not the play-by-play: what was hard, what the answer turned out to be, the dead ends worth skipping, and the concrete anchors (files, commands, endpoints) that prove it.
 
-This meta-skill ships in the KITT `meta-authoring` pack, so it is reachable wherever that pack is installed. What it produces is scoped: knowledge about one project lands in that project, general knowledge lands in your CLI's user skills dir. See <location>.
+This skill ships in the `kitt-core` plugin, so it is reachable wherever KITT is installed. What it produces is scoped: knowledge about one project lands in that project, general knowledge lands in your CLI's user skills dir. See <location>.
 </objective>
 
-<relationship_to_create_agent_skills>
+<relationship_to_skill_authoring>
 Stay in your lane to avoid two skills fighting over one trigger (the `duplicate_skill` trap below):
 
 - **This skill** decides WHAT is worth capturing and WHERE it should live, then crystallizes the lesson. It fires on "capture / save / preserve what we just figured out", "make a skill for this", "so we don't reinvent the wheel".
-- **{{role:skill-authoring}}** is the authority on HOW to author a high-quality SKILL.md: structure, the router pattern, references vs workflows vs templates, validation. It fires on "how do I write / structure / build a skill".
+- **The skill-authoring role** is the authority on HOW to author a high-quality SKILL.md: structure, progressive disclosure, description tuning, evals. It fires on "how do I write / structure / build a skill". {{role:skill-authoring|chain}}
 
-When the captured lesson is large enough to need real structure (multiple workflows, a router, bundled references), hand the authoring mechanics to {{role:skill-authoring}} rather than restating its guidance here.
-</relationship_to_create_agent_skills>
+When the captured lesson is large enough to need real structure (multiple files, bundled references, evals), hand the authoring mechanics to {{role:skill-authoring}} rather than restating its guidance here.
+</relationship_to_skill_authoring>
 
 <when_to_capture>
 Capture when all of these hold:
@@ -47,7 +45,15 @@ Trigger phrases from the user: "save this as a skill", "capture this", "preserve
 
 Be proactive. When you notice you just spent a long investigation arriving at a non-obvious result, offer to capture it in one sentence rather than waiting to be asked. Create only on a yes, or when the user already asked.
 
-Do not capture: one-off facts with no reuse, anything an existing skill already covers (update that instead), knowledge the model plainly already has, or pure conversation state. Knowledge that a repo already records in its own code or docs belongs there, not in a skill. In a KITT-configured project, durable project state usually belongs in the project's LEARNINGS.md or a handoff, not a new skill; reach for {{role:handoff}} when the goal is to resume work, and for this skill when the goal is a reusable capability.
+Do not capture: one-off facts with no reuse, anything an existing skill already covers (update that instead), knowledge the model plainly already has, or pure conversation state. Knowledge that a repo already records in its own code or docs belongs there, not in a skill.
+
+Route the lesson to the right home before writing anything:
+
+| The lesson is... | Home |
+|---|---|
+| A reusable capability: a procedure a future session runs | a skill (this skill) |
+| A project fact or gotcha the crew should retrieve at its gates | the project's `LEARNINGS.md`, via `mcp__kitt__append_learnings` |
+| Where the current work stands, so a later session can resume it | a handoff: {{role:handoff}} |
 </when_to_capture>
 
 <quick_start>
@@ -55,13 +61,13 @@ Do not capture: one-off facts with no reuse, anything an existing skill already 
 2. Check for an existing skill to update before creating a new one:
 
 ```bash
-ls ~/.claude/skills/ 2>/dev/null; ls ~/.copilot/skills/ 2>/dev/null; ls ~/.gemini/skills/ 2>/dev/null; ls .claude/skills/ 2>/dev/null; ls .github/skills/ 2>/dev/null
+ls ~/.claude/skills/ 2>/dev/null; ls ~/.copilot/skills/ 2>/dev/null; ls .claude/skills/ 2>/dev/null; ls .github/skills/ 2>/dev/null
 ```
 
 3. Decide location per <location>, then copy this skill's bundled template into place. Set `SKILLS_HOME` from <cli_paths> for your CLI:
 
 ```bash
-SKILLS_HOME=~/.claude/skills              # [CLAUDE]; use ~/.copilot/skills for [COPILOT], ~/.gemini/skills for [GEMINI]
+SKILLS_HOME=~/.claude/skills              # [CLAUDE]; use ~/.copilot/skills for [COPILOT]
 SKILL=<verb-noun-name>
 DIR="$SKILLS_HOME/$SKILL"                       # GENERAL knowledge
 # DIR="<project-root>/.claude/skills/$SKILL"    # PROJECT-specific knowledge
@@ -79,34 +85,21 @@ cp "$SKILLS_HOME/kitt-capture-skill/templates/captured-skill-template.md" "$DIR/
 2. **Check for duplication.** List existing skills with the quick_start command. If one already covers this area, update it (add a section, sharpen its description) instead of creating a near-duplicate. Two skills fighting over the same trigger is worse than one good skill.
 3. **Choose scope and location.** Apply <location>. Project-specific knowledge goes in that project's skills dir; cross-project knowledge goes in your CLI's user skills dir. When unsure, prefer project scope; promoting later is cheap, leaking repo noise into every session is not.
 4. **Name it and write the description.** Use a verb-noun name (`debug-*`, `wire-*`, `migrate-*`, `find-*`, `setup-*`). The description is the single most important line: it is what makes the skill auto-fire later. Write it in third person and pack it with the real words a future session would use when it hits this problem. A captured skill with a vague description is effort thrown away.
-5. **Write the body.** Pure XML, no markdown headings. Minimum sections: objective, quick_start (the fastest path to the answer), the knowledge with concrete anchors (file:line, exact commands, endpoint paths, code), and a verify step. Write the gotchas and dead ends down explicitly. For anything more elaborate, defer to {{role:skill-authoring}} per <relationship_to_create_agent_skills>.
+5. **Write the body.** Follow the bundled template's sections. Minimum: objective, quick_start (the fastest path to the answer), the knowledge with concrete anchors (file:line, exact commands, endpoint paths, code), and a verify step. Write the gotchas and dead ends down explicitly. For anything more elaborate, defer to {{role:skill-authoring}} per <relationship_to_skill_authoring>.
 6. **Make it verifiable.** Code drifts. Include a verify block with the exact command or check that re-proves the knowledge still holds, so a future session can trust it or detect that it went stale. Record provenance and an absolute date.
-7. **Validate and finish.** Run the <success_criteria> checklist. Optionally add a slash command so the skill is easy to call by hand. Set `COMMANDS_HOME` from <cli_paths> for your CLI:
-
-```bash
-COMMANDS_HOME=~/.claude/commands          # [CLAUDE]; use ~/.gemini/commands for [GEMINI]. [COPILOT]: skip this step; the skill is already /-invocable from ~/.copilot/skills/
-cat > "$COMMANDS_HOME/$SKILL.md" << EOF
----
-description: <brief>
-allowed-tools: Skill($SKILL)
----
-Invoke the $SKILL skill for: \$ARGUMENTS
-EOF
-```
-
-Then report: name, path, the trigger sentence, and whether it was new or an update.
+7. **Validate and finish.** Run the <success_criteria> checklist. Then report: name, path, the trigger sentence, and whether it was new or an update.
 </process>
 
 <location>
-This meta-skill is distributed by the KITT pack. The skill it produces is placed by scope:
+The skill it produces is placed by scope:
 
 | Knowledge is about... | Put the produced skill in | Why |
 |---|---|---|
-| One repo or workspace: its internals, layout, conventions, quirks | `<project-root>/.claude/skills/<name>/` (`.gemini` for [GEMINI]; [COPILOT] reads project `.github/skills/` and `.claude/skills/`) | Travels with that code; noise everywhere else |
+| One repo or workspace: its internals, layout, conventions, quirks | `<project-root>/.claude/skills/<name>/` (both CLIs read it; [COPILOT] also reads `.github/skills/`) | Travels with that code; noise everywhere else |
 | A tool, language, API, or technique usable anywhere | `SKILLS_HOME/<name>/` (your CLI's user skills dir) | Available in every future context |
 | Unsure | project scope first | Cheaper to promote than to un-leak |
 
-In a multi-repo workspace, "project root" means the specific member repo the knowledge belongs to (for example `frontend/`), not the workspace root, unless the lesson is about how the members fit together; only then does it go in `<workspace_root>/.claude/skills/<name>/`. Use an absolute path so the skill lands in the right repo. Use an absolute path so the skill lands in the right repo.
+In a multi-repo workspace, "project root" means the specific member repo the knowledge belongs to (for example `frontend/`), not the workspace root, unless the lesson is about how the members fit together; only then does it go in `<workspace_root>/.claude/skills/<name>/`. Use an absolute path so the skill lands in the right repo.
 </location>
 
 <quality_bar>
@@ -131,11 +124,12 @@ A captured skill earns its keep when it:
 <success_criteria>
 The capture is done when:
 - [ ] The lesson fits in one sentence and covers one problem.
+- [ ] It is a capability, not a LEARNINGS.md fact or a handoff.
 - [ ] No existing skill already covers it, or the existing one was updated instead.
 - [ ] Location matches scope (project vs user-level) per <location>.
 - [ ] Name is verb-noun and matches the directory.
 - [ ] Description is third person and rich with real trigger words.
-- [ ] Body is pure XML with objective, quick_start, knowledge with concrete anchors, and a verify step.
+- [ ] Body has an objective, a quick_start, the knowledge with concrete anchors, and a verify step.
 - [ ] Dead ends and gotchas are written down.
 - [ ] Provenance and an absolute date are recorded.
 - [ ] The user was told the name, path, and trigger sentence.

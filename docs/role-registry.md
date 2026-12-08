@@ -28,8 +28,8 @@ hooks read because hooks cannot hold tokens. Each Claude
 ## Writing a token
 
 ```
-{{role:<id>}}            display phrase, already formatted: `kitt-whats-next`, `/kitt-run-plan`
-{{role:<id>|invoke}}     what a user types: /kitt-run-plan
+{{role:<id>}}            display phrase, already formatted: `kitt-whats-next`, `/kitt-configure-git-guard`, `/code-review`
+{{role:<id>|invoke}}     what a user types: /kitt-whats-next, /review
 {{role:<id>|ref}}        bare identifier (skill, command, or agent dispatch name)
 {{role:<id>|ref:skill}}  for Skill(...); the primary must be a skill
 {{role:<id>|ref:agent}}  for subagent_type=; the primary must be an agent
@@ -49,7 +49,7 @@ under a pack. Keep them out of these places (T7 enforces this):
   raw;
 - the raw-served crew templates and learnings seeds, which a wheel
   install serves with no build step;
-- pack READMEs and `_core/context/`, which never ship;
+- pack READMEs, which never ship;
 - any non-markdown file.
 
 In those places, write the artifact name raw. T3 still checks that the
@@ -144,12 +144,48 @@ and fails if an entry is missing.
    `evals/`, or the README. T4 lists every mention left in either
    generated tree.
 
+## Applied flips (2026-12-08)
+
+The overlap-map verdicts are applied. Primaries per harness:
+
+| Role | Claude Code | Copilot CLI |
+|------|-------------|-------------|
+| `skill-authoring` | `skill-creator@claude-plugins-official`, then `kitt-cross-harness-authoring` | `kitt-cross-harness-authoring` (skill-creator is an unverified candidate) |
+| `hook-authoring`, `command-authoring`, `subagent-authoring` | `plugin-dev@claude-plugins-official` (`hook-development`, `command-development`, `agent-development`), then `kitt-cross-harness-authoring` | `kitt-cross-harness-authoring` |
+| `skill-audit` | `plugin-dev` agent `skill-reviewer`, then `kitt-cross-harness-authoring` | `kitt-cross-harness-authoring` |
+| `command-audit`, `subagent-audit` | `plugin-dev` agent `plugin-validator`, then `kitt-cross-harness-authoring` | `kitt-cross-harness-authoring` |
+| `planning`, `plan-execution`, `architecture` | plan mode (`/plan`) | plan mode (Shift+Tab, unverified) |
+| `code-review` | `/code-review` | `/review` (unverified) |
+| `security-review` | `/security-review` | built-in `security-review` agent |
+| `simplify` | `/simplify` | `code-simplifier`, a vendored Apache-2.0 copy that ships to Copilot only (`NOTICE.md`) |
+| `skill-usage-telemetry` | `/skill-doctor` | docs: no equivalent (the gap predates the flip) |
+| `codebase-instructions` | `/init` | docs: no verified built-in |
+| `meta-prompt-authoring`, `debugging` | docs: the base model | docs: the base model |
+| `angular-framework-reference` | docs: upstream `angular-developer` (`npx skills add https://github.com/angular/skills`) | the same |
+
+The `kitt-auditors` and `kitt-meta` plugins are retired whole; the
+ledger records every retired artifact and its replacement. External
+providers are soft dependencies only: they appear in
+`metadata.kitt.recommends`, and every Claude Code chain ends in a kitt
+artifact or a built-in.
+
+A license text that must travel with a vendored artifact lives at
+`<pack>/data/third-party/<artifact>/`. `kitt.roles` treats that
+directory as owned by the artifact, so it ships exactly where the
+artifact ships.
+
 ## What is not here yet
 
 - **T8.** Routing evals do not run per harness, and their fixtures do
-  not use `expected_role` yet. Fixtures still name skills, which stays
-  correct while every primary is a kitt artifact.
-- **Runtime checks.** kitt-doctor has no "Role providers" step yet. No
-  generated "Role providers" table exists in the Copilot README yet.
+  not use `expected_role` yet. Fixtures may name only skills in the
+  catalog. Where a role's Claude Code primary is external, fixtures
+  name the kitt artifact in the chain (`kitt-cross-harness-authoring`),
+  which is the Copilot primary and the Claude Code fallback.
+- **Runtime checks.** kitt-doctor has no "Role providers" step yet, so
+  it does not yet detect or recommend the official authoring plugins.
+  No generated "Role providers" table exists in the Copilot README yet.
 - **Copilot hooks.** No kitt hook ships to Copilot. The loader rejects
   `ships: [copilot]` on a hook until a Copilot hook emitter exists.
+- **Live Copilot checks.** Copilot plan mode, `/review`, and installing
+  `claude-plugins-official` on Copilot are taken from documentation and
+  have not been tried on a live Copilot CLI session.

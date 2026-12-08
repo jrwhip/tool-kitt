@@ -5,8 +5,7 @@ catalog of skills, agents, and commands, shipped as one Claude Code
 plugin per pack. The MCP server ships the deterministic things a model
 cannot do for itself (a learnings corpus with retrieval and a curation
 gate, the four-role crew's contract and spec-scaffolding substrate,
-routing evals, skill telemetry, skill and dependency scanning,
-handoffs). The catalog ships the orchestration contracts and local
+routing evals, skill and dependency scanning, handoffs). The catalog ships the orchestration contracts and local
 opinions that go with them.
 
 The design rule is deltas, not curricula: an artifact earns its place
@@ -43,13 +42,34 @@ shows what each pack adds to a session's context.
 
 | Plugin | What it ships |
 |--------|---------------|
-| `kitt-core` | Foundation tools: mental models, debugging, todo management, planning, handoffs, learnings, and the MCP server |
+| `kitt-core` | Foundation tools: project setup (`kitt.yml`, `AGENTS.md`, specs), requirements, handoffs, learnings, skill capture, cross-harness authoring notes, Claude Code hooks, and the MCP server |
 | `kitt-crew` | The four-role agent crew (scout, coder, tester, auditor): one REQ per run, API contract declared up front (OpenAPI, GraphQL, or none), spec-files-as-authority |
 | `kitt-angular` | Angular development: component patterns, testing, code review |
 | `kitt-python` | Python development: FastAPI, AI integrations, testing, packaging |
 | `kitt-turbo-jam` | Turbo JAM static sites: plain HTML, CSS, and ES modules with Hotwire Turbo, Playwright page tests, optional Sveltia CMS whose one dependency-free deploy script is the only build step |
-| `kitt-auditors` | Skill, command, and subagent quality auditors |
-| `kitt-meta` | Tools for creating new commands, skills, agents, and hooks |
+
+### What KITT leaves to the harness
+
+KITT does not re-ship what Claude Code, Copilot CLI, or an official
+upstream plugin already does. The catalog names a *role* for each such
+job, and the build resolves it per harness (see
+`docs/role-registry.md`):
+
+| Job | Claude Code | Copilot CLI |
+|-----|-------------|-------------|
+| Planning | plan mode (`/plan`) | plan mode (Shift+Tab) |
+| Code review | `/code-review` | `/review` |
+| Security review | `/security-review` | built-in `security-review` agent |
+| Simplify / refactor | `/simplify` | `code-simplifier` agent, vendored in `kitt-core` (Apache-2.0, see `NOTICE.md`) |
+| Skill authoring | `skill-creator@claude-plugins-official`, then `kitt-cross-harness-authoring` | `kitt-cross-harness-authoring` |
+| Hook, command, agent authoring and audits | `plugin-dev@claude-plugins-official`, then `kitt-cross-harness-authoring` | `kitt-cross-harness-authoring` |
+| Skill usage | `/skill-doctor` | no equivalent (a gap that predates this change) |
+| Angular framework reference | upstream `angular-developer` (`npx skills add https://github.com/angular/skills`) | the same install (`.claude/skills/` is read by both) |
+
+The official plugins are recommended, never required: `plugin.json`
+lists them under `metadata.kitt.recommends`, and every Claude Code chain
+ends in a kitt artifact or a built-in, so a missing plugin degrades to
+the fallback instead of disabling `kitt-core`.
 
 ### Prerequisite: uv
 

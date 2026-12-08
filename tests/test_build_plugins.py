@@ -244,13 +244,13 @@ class TestMarketplaceManifest:
         assert sorted(listed) == on_disk
         assert listed == [plan.name for plan in built.plugins]
 
-    def test_the_expected_seven_plugins_are_emitted(self, built: BuildResult):
+    def test_the_expected_five_plugins_are_emitted(self, built: BuildResult):
+        # kitt-auditors and kitt-meta were retired on 2026-12-08 (see
+        # catalog/artifacts.yaml); their packs left the catalog.
         assert [plan.name for plan in built.plugins] == [
             "kitt-core",
             "kitt-angular",
-            "kitt-auditors",
             "kitt-crew",
-            "kitt-meta",
             "kitt-python",
             "kitt-turbo-jam",
         ]
@@ -321,6 +321,10 @@ class TestCatalogDrift:
                         continue
                     if "__pycache__" in rel.parts:
                         continue
+                    if not REGISTRY.file_ships(pack_dir.name, rel.as_posix(), "claude"):
+                        # The ledger keeps it out of the Claude tree (for
+                        # example the Copilot-only code-simplifier agent).
+                        continue
                     pairs.append((source, plugin_dir / rel))
         return pairs
 
@@ -328,7 +332,7 @@ class TestCatalogDrift:
         self, out_dir: Path
     ):
         pairs = self._expected_pairs(out_dir)
-        assert len(pairs) > 200, "catalog scan found suspiciously little"
+        assert len(pairs) > 80, "catalog scan found suspiciously little"
         missing = [str(dest) for _src, dest in pairs if not dest.is_file()]
         assert not missing, f"not emitted: {missing[:5]}"
         differing = [
@@ -390,14 +394,22 @@ class TestCatalogDrift:
         assert (CATALOG_ROOT / "crew" / "README.md").is_file()
         assert not (out_dir / "kitt-crew" / "README.md").exists()
 
-    def test_core_context_docs_are_not_shipped(self, out_dir: Path):
-        """`get_shared_context` retired in P1; nothing reads these now."""
-        assert (CATALOG_ROOT / "_core" / "context").is_dir()
+    def test_core_context_docs_are_gone(self, out_dir: Path):
+        """`get_shared_context` retired in P1 and the unshipped docs it
+        served were deleted on 2026-12-08; nothing may bring them back."""
+        assert not (CATALOG_ROOT / "_core" / "context").exists()
         assert not (out_dir / "kitt-core" / "context").exists()
+
+    def test_copilot_only_artifacts_stay_out_of_the_claude_tree(self, out_dir: Path):
+        """The vendored code-simplifier and its license ship to Copilot
+        only; Claude Code has the built-in /simplify."""
+        assert (CATALOG_ROOT / "_core" / "agents" / "code-simplifier.md").is_file()
+        assert not (out_dir / "kitt-core" / "agents").exists()
+        assert not (out_dir / "kitt-core" / "data" / "third-party").exists()
 
     def test_skills_keep_their_kebab_case_directory_names(self, out_dir: Path):
         names = sorted(p.name for p in (out_dir / "kitt-core" / "skills").iterdir())
-        assert "kitt-create-agent-skills" in names
+        assert "kitt-cross-harness-authoring" in names
         assert all(
             re.fullmatch(r"[a-z0-9]+(-[a-z0-9]+)*", name) for name in names
         ), names
@@ -1118,7 +1130,12 @@ class TestCopilotTree:
             )
             assert dest.read_text(encoding="utf-8") == expected, dest
             emitted += 1
-        assert emitted >= 18
+        # 6 crew + 6 stack agents + the vendored code-simplifier.
+        assert emitted >= 13
+        assert (copilot_dir / "kitt-core" / "agents" / "code-simplifier.agent.md").is_file()
+        assert (
+            copilot_dir / "kitt-core" / "data" / "third-party" / "code-simplifier" / "LICENSE"
+        ).is_file()
 
     def test_commands_ship_as_converter_generated_skills(self, copilot_dir: Path):
         from kitt.build_plugins import copilot_rewrite_tool_names
@@ -1136,8 +1153,16 @@ class TestCopilotTree:
             )
             assert dest.read_text(encoding="utf-8") == expected, dest
             emitted += 1
-        assert emitted >= 15
-        assert skipped >= 5, "the kitt-configure-* commands are Claude-only"
+        # Every live command is a Claude-only hook configurator since the
+        # generic commands and the Skill-tool aliases were retired on
+        # 2026-12-08; any command that becomes convertible is checked above.
+        convertible = [
+            s.stem
+            for _p, s in _catalog_components("commands")
+            if is_convertible(s.stem, "command", cli="copilot")
+        ]
+        assert emitted == len(convertible)
+        assert skipped >= 4, "the kitt-configure-* commands are Claude-only"
 
     def test_catalog_skills_carry_only_the_tool_rename_and_role_resolution(
         self, copilot_dir: Path
@@ -1162,7 +1187,7 @@ class TestCopilotTree:
                         expected = source.read_bytes()
                     assert dest.read_bytes() == expected, dest
                     checked += 1
-        assert checked > 150
+        assert checked > 60
 
     def test_claude_hook_source_is_not_shipped(self, copilot_dir: Path):
         assert not list(copilot_dir.glob("*/hooks"))

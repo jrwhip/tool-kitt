@@ -125,7 +125,7 @@ This pack already follows the heuristic in several places:
 * **Legacy-migration pre-extraction** runs as a Python script (`extract_legacy_context.py`) the operator triggers once; the scout reads the script's structured output rather than re-grepping the legacy codebase on every crew run.
 * **`autorun.sh`** handles the unattended rate-limit loop in shell, not via agent reasoning.
 
-When proposing a new crew step in a skill, apply the heuristic before reaching for the Task tool. Skill authors creating subagents are pointed at this section from `kitt-create-subagents/SKILL.md`.
+When proposing a new crew step in a skill, apply the heuristic before reaching for the Task tool. Skill authors creating subagents are pointed at this section from `kitt-cross-harness-authoring/SKILL.md`.
 
 Existing scripts ship in `catalog/crew/scripts/`, which carries its own README inventory.
 
@@ -182,4 +182,3 @@ Grounding material from the original extraction lives at `research/seeds/demo-ap
 - **`python`** ships FastAPI/Python patterns and reviewers. Composed via `python-ai`, `fullstack`, and `everything`.
 - **`turbo-jam`** ships Turbo JAM static-site patterns (plain HTML, CSS, and ES modules with Hotwire Turbo, Playwright page tests, optional Sveltia CMS whose one dependency-free deploy script is the only build step). Its projects declare `api_contract.kind: none`. Composed via `static-sites` and `everything`.
 - **`_core`** ships the prompt-log Stop hook and git-branch-guard PreToolUse hook that the project setup section above references.
-- **`auditors`** ships skill/command/subagent quality auditors. Useful when authoring new packs but not required for crew runs.

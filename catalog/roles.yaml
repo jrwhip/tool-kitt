@@ -14,17 +14,18 @@
 # command, agent, mcp-tool, docs. A kitt artifact is `{kind, artifact}`; an
 # external plugin item is `{kind, plugin, marketplace, name}`.
 #
-# `candidates` are known external providers that are NOT in any chain yet
-# (the official replacements from the overlap map, awaiting the owner's
-# approval). They are never resolved into generated text. They exist so the
-# role flip is a data move, and so tests/test_roles.py can keep their names
-# out of raw catalog prose (T5). Copilot-side candidates from
-# claude-plugins-official are unverified: that marketplace has git-subdir
-# entries Copilot does not document.
+# `candidates` are known providers that are NOT in any chain: alternatives
+# nobody has verified on that harness, or optional extras. They are never
+# resolved into generated text. They exist so a later flip is a data move,
+# and so tests/test_roles.py can keep their names out of raw catalog prose
+# (T5). Copilot-side candidates from claude-plugins-official are unverified:
+# that marketplace has git-subdir entries Copilot does not document.
 #
-# Every primary below is a kitt artifact on both harnesses, except where no
-# kitt artifact ships to Copilot (hook registration), which resolves to docs
-# text that states the parity gap instead of naming a missing command.
+# The overlap-map verdicts (2026-12-08) are applied: official plugins and
+# built-ins are primary on Claude Code wherever they cover the job, and
+# every Copilot chain names a built-in, a kitt artifact that ships to
+# Copilot, or docs text that states the gap. Copilot parity is a hard
+# requirement: never point a Copilot chain at something unverified there.
 
 schema: 1
 harnesses: [claude, copilot]
@@ -36,55 +37,64 @@ marketplaces:
 
 roles:
   # -- Authoring ------------------------------------------------------------
+  # Claude Code: the official authoring plugins are primary, with the kitt
+  # cross-harness delta as the terminal fallback. Copilot CLI: the delta is
+  # primary; the official plugins teach Claude Code formats only, and the
+  # Copilot install of claude-plugins-official is unverified.
 
   skill-authoring:
-    description: Author or restructure a SKILL.md (structure, router pattern, references, validation).
+    description: Author or restructure a SKILL.md (structure, references, evals, description tuning).
     retirable: true
     providers:
-      claude: [{kind: skill, artifact: kitt-create-agent-skills}]
-      copilot: [{kind: skill, artifact: kitt-create-agent-skills}]
-    candidates:
       claude:
         - {kind: skill, plugin: skill-creator, marketplace: claude-plugins-official, name: skill-creator, license: Apache-2.0, dependency: soft}
+        - {kind: skill, artifact: kitt-cross-harness-authoring}
       copilot:
-        - {kind: skill, plugin: skill-creator, marketplace: claude-plugins-official, name: skill-creator, license: Apache-2.0, verified: false}
+        - {kind: skill, artifact: kitt-cross-harness-authoring}
+    candidates:
+      copilot:
+        - {kind: skill, plugin: skill-creator, marketplace: claude-plugins-official, name: skill-creator, license: Apache-2.0, verified: false, note: "the skill loads on Copilot; its eval scripts shell out to claude -p"}
 
   hook-authoring:
     description: Design, configure and debug lifecycle hooks.
     retirable: true
     providers:
-      claude: [{kind: skill, artifact: kitt-create-hooks}]
-      copilot: [{kind: skill, artifact: kitt-create-hooks}]
-    candidates:
       claude:
-        - {kind: skill, plugin: plugin-dev, marketplace: claude-plugins-official, name: hook-development, license: Apache-2.0}
+        - {kind: skill, plugin: plugin-dev, marketplace: claude-plugins-official, name: hook-development, license: Apache-2.0, dependency: soft}
+        - {kind: skill, artifact: kitt-cross-harness-authoring}
+      copilot:
+        - {kind: skill, artifact: kitt-cross-harness-authoring}
 
   command-authoring:
     description: Author slash commands (Claude Code) and command-skills (Copilot CLI).
     retirable: true
     providers:
-      claude: [{kind: skill, artifact: kitt-create-slash-commands}]
-      copilot: [{kind: skill, artifact: kitt-create-slash-commands}]
-    candidates:
       claude:
-        - {kind: skill, plugin: plugin-dev, marketplace: claude-plugins-official, name: command-development, license: Apache-2.0}
+        - {kind: skill, plugin: plugin-dev, marketplace: claude-plugins-official, name: command-development, license: Apache-2.0, dependency: soft}
+        - {kind: skill, artifact: kitt-cross-harness-authoring}
+      copilot:
+        - {kind: skill, artifact: kitt-cross-harness-authoring}
 
   subagent-authoring:
     description: Author subagents and decide what belongs in one.
     retirable: true
     providers:
-      claude: [{kind: skill, artifact: kitt-create-subagents}]
-      copilot: [{kind: skill, artifact: kitt-create-subagents}]
-    candidates:
       claude:
-        - {kind: skill, plugin: plugin-dev, marketplace: claude-plugins-official, name: agent-development, license: Apache-2.0}
+        - {kind: skill, plugin: plugin-dev, marketplace: claude-plugins-official, name: agent-development, license: Apache-2.0, dependency: soft}
+        - {kind: skill, artifact: kitt-cross-harness-authoring}
+      copilot:
+        - {kind: skill, artifact: kitt-cross-harness-authoring}
 
   meta-prompt-authoring:
     description: Write prompts for agent-to-agent pipelines (research, plan, implement).
     retirable: true
     providers:
-      claude: [{kind: skill, artifact: kitt-create-meta-prompts}]
-      copilot: [{kind: skill, artifact: kitt-create-meta-prompts}]
+      claude:
+        - kind: docs
+          text: "no dedicated tool; ask the model to draft the prompt directly"
+      copilot:
+        - kind: docs
+          text: "no dedicated tool; ask the model to draft the prompt directly"
 
   skill-capture:
     description: Decide whether and where to capture a hard-won lesson as a reusable skill.
@@ -99,57 +109,61 @@ roles:
     description: Audit a SKILL.md against authoring best practices.
     retirable: true
     providers:
-      claude: [{kind: agent, artifact: kitt-skill-auditor}]
-      copilot: [{kind: agent, artifact: kitt-skill-auditor}]
-    candidates:
       claude:
-        - {kind: agent, plugin: plugin-dev, marketplace: claude-plugins-official, name: skill-reviewer, license: Apache-2.0}
+        - {kind: agent, plugin: plugin-dev, marketplace: claude-plugins-official, name: skill-reviewer, license: Apache-2.0, dependency: soft}
+        - {kind: skill, artifact: kitt-cross-harness-authoring}
+      copilot:
+        - {kind: skill, artifact: kitt-cross-harness-authoring}
 
   command-audit:
-    description: Audit a slash-command file.
+    description: Audit a slash-command or command-skill file.
     retirable: true
     providers:
-      claude: [{kind: agent, artifact: kitt-slash-command-auditor}]
-      copilot: [{kind: agent, artifact: kitt-slash-command-auditor}]
-    candidates:
       claude:
-        - {kind: agent, plugin: plugin-dev, marketplace: claude-plugins-official, name: plugin-validator, license: Apache-2.0}
+        - {kind: agent, plugin: plugin-dev, marketplace: claude-plugins-official, name: plugin-validator, license: Apache-2.0, dependency: soft}
+        - {kind: skill, artifact: kitt-cross-harness-authoring}
+      copilot:
+        - {kind: skill, artifact: kitt-cross-harness-authoring}
 
   subagent-audit:
     description: Audit a subagent definition.
     retirable: true
     providers:
-      claude: [{kind: agent, artifact: kitt-subagent-auditor}]
-      copilot: [{kind: agent, artifact: kitt-subagent-auditor}]
-    candidates:
       claude:
-        - {kind: agent, plugin: plugin-dev, marketplace: claude-plugins-official, name: plugin-validator, license: Apache-2.0}
+        - {kind: agent, plugin: plugin-dev, marketplace: claude-plugins-official, name: plugin-validator, license: Apache-2.0, dependency: soft}
+        - {kind: skill, artifact: kitt-cross-harness-authoring}
+      copilot:
+        - {kind: skill, artifact: kitt-cross-harness-authoring}
 
   # -- Planning and debugging -----------------------------------------------
 
   planning:
-    description: Write a hierarchical project plan (brief, roadmap, phase plans).
+    description: Plan a change before writing code (read-only exploration, then an approval gate).
     retirable: true
     providers:
-      claude: [{kind: skill, artifact: kitt-create-plans}]
-      copilot: [{kind: skill, artifact: kitt-create-plans}]
-    candidates:
       claude: [{kind: builtin-mode, name: plan mode, invoke: /plan}]
       copilot: [{kind: builtin-mode, name: plan mode, invoke: Shift+Tab, verified: false}]
+    candidates:
+      claude:
+        - {kind: command, plugin: feature-dev, marketplace: claude-plugins-official, name: feature-dev, license: Apache-2.0}
 
   plan-execution:
-    description: Execute a PLAN.md written by the planning role.
+    description: Execute an approved plan.
     retirable: true
     providers:
-      claude: [{kind: command, artifact: kitt-run-plan}]
-      copilot: [{kind: command, artifact: kitt-run-plan}]
+      claude: [{kind: builtin-mode, name: plan mode (approve the plan to run it), invoke: /plan}]
+      copilot: [{kind: builtin-mode, name: plan mode (approve the plan to run it), invoke: Shift+Tab, verified: false}]
 
   debugging:
     description: Hypothesis-driven debugging with evidence and verification.
     retirable: true
     providers:
-      claude: [{kind: skill, artifact: kitt-debug-like-expert}]
-      copilot: [{kind: skill, artifact: kitt-debug-like-expert}]
+      claude:
+        - kind: docs
+          text: "no dedicated tool; ask the model to reproduce, isolate, diagnose and fix"
+      copilot:
+        - kind: docs
+          text: "no dedicated tool; ask the model to reproduce, isolate, diagnose and fix"
     candidates:
       claude:
         - {kind: skill, plugin: engineering, marketplace: knowledge-work-plugins, name: debug, license: Apache-2.0}
@@ -161,19 +175,13 @@ roles:
     description: Review a change for bugs before it lands.
     retirable: true
     providers:
-      claude: [{kind: agent, artifact: kitt-code-reviewer}]
-      copilot: [{kind: agent, artifact: kitt-code-reviewer}]
-    candidates:
       claude: [{kind: builtin-command, invoke: /code-review}]
-      copilot: [{kind: builtin-agent, name: code-review, invoke: /review}]
+      copilot: [{kind: builtin-command, invoke: /review, verified: false}]
 
   security-review:
-    description: Audit code for security and quality problems.
+    description: Audit a change for security problems.
     retirable: true
     providers:
-      claude: [{kind: agent, artifact: kitt-code-auditor}]
-      copilot: [{kind: agent, artifact: kitt-code-auditor}]
-    candidates:
       claude: [{kind: builtin-command, invoke: /security-review}]
       copilot: [{kind: builtin-agent, name: security-review, invoke: /security-review}]
 
@@ -181,22 +189,36 @@ roles:
     description: Clean up code without changing behaviour.
     retirable: true
     providers:
-      claude: [{kind: agent, artifact: kitt-refactor}]
-      copilot: [{kind: agent, artifact: kitt-refactor}]
+      claude: [{kind: builtin-command, invoke: /simplify}]
+      # Copilot has no /simplify: kitt ships a vendored, modified copy of
+      # Anthropic's Apache-2.0 code-simplifier agent to the Copilot tree only.
+      copilot: [{kind: agent, artifact: code-simplifier}]
     candidates:
       claude:
-        - {kind: builtin-command, invoke: /simplify}
         - {kind: agent, plugin: code-simplifier, marketplace: claude-plugins-official, name: code-simplifier, license: Apache-2.0}
 
   architecture:
     description: Advise on system design before code is written.
     retirable: true
     providers:
-      claude: [{kind: agent, artifact: kitt-architect}]
-      copilot: [{kind: agent, artifact: kitt-architect}]
+      claude: [{kind: builtin-mode, name: plan mode, invoke: /plan}]
+      copilot: [{kind: builtin-mode, name: plan mode, invoke: Shift+Tab, verified: false}]
     candidates:
       claude:
         - {kind: agent, plugin: feature-dev, marketplace: claude-plugins-official, name: code-architect, license: Apache-2.0}
+      copilot:
+        - {kind: builtin-agent, name: rubber-duck, verified: false}
+
+  # -- Telemetry -------------------------------------------------------------
+
+  skill-usage-telemetry:
+    description: Show which skills are used, how often, and what they cost in context.
+    retirable: true
+    providers:
+      claude: [{kind: builtin-command, invoke: /skill-doctor}]
+      copilot:
+        - kind: docs
+          text: "not available on Copilot CLI; no built-in or kitt tool counts skill use there"
 
   # -- Work hand-off and requirements ---------------------------------------
 
@@ -231,13 +253,20 @@ roles:
       copilot: [{kind: skill, artifact: kitt-create-yml}]
 
   agent-instructions-bootstrap:
-    description: Scaffold AGENTS.md and the per-CLI pointer files.
+    description: Scaffold AGENTS.md with the kitt.yml and specs block (single repo or workspace root).
     retirable: false
     providers:
       claude: [{kind: skill, artifact: kitt-create-agent-instructions}]
       copilot: [{kind: skill, artifact: kitt-create-agent-instructions}]
-    candidates:
+
+  codebase-instructions:
+    description: Draft the project section of an instructions file (build, test, layout) from the codebase itself.
+    retirable: true
+    providers:
       claude: [{kind: builtin-command, invoke: /init}]
+      copilot:
+        - kind: docs
+          text: "no verified built-in on Copilot CLI; draft that section from the detected stack and the build files"
 
   prompt-log-registration:
     description: Register the per-turn prompt-log hook in a project.
@@ -262,14 +291,20 @@ roles:
   angular-framework-reference:
     description: Angular framework reference (signals, forms, DI, routing, SSR, testing).
     retirable: true
+    # Upstream, not in any plugin marketplace: install with
+    # `npx skills add https://github.com/angular/skills`. A project install
+    # into .claude/skills/ is read by both Claude Code and Copilot CLI.
     providers:
-      claude: [{kind: skill, artifact: kitt-angular-developer}]
-      copilot: [{kind: skill, artifact: kitt-angular-developer}]
-    candidates:
       claude:
-        - {kind: docs, text: "the upstream angular-developer skill", url: "https://github.com/angular/skills", license: MIT}
+        - kind: docs
+          text: "the upstream `angular-developer` skill (github.com/angular/skills; install it with `npx skills add https://github.com/angular/skills`)"
+          url: "https://github.com/angular/skills"
+          license: MIT
       copilot:
-        - {kind: docs, text: "the upstream angular-developer skill", url: "https://github.com/angular/skills", license: MIT}
+        - kind: docs
+          text: "the upstream `angular-developer` skill (github.com/angular/skills; install it with `npx skills add https://github.com/angular/skills`)"
+          url: "https://github.com/angular/skills"
+          license: MIT
 
   turbo-jam-stack-reference:
     description: Turbo JAM house-stack reference (plain HTML, CSS, ES modules, Hotwire Turbo).

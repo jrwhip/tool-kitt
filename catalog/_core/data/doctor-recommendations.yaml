@@ -9,6 +9,7 @@
 #   language_to_pack:   detected language with no detected framework -> KITT packs
 #   signal_to_mcp:      detected external signal -> MCP server registration
 #   language_to_plugin: detected stack language -> official upstream plugin
+#   framework_to_skill: detected framework -> official upstream skill
 #
 # Conservative posture: only entries where the install command is stable
 # and the recommendation is high-confidence. Silence is preferred over
@@ -84,3 +85,16 @@ language_to_plugin:
     plugin_name: dotnet-agent-skills
     install_command: "/plugin marketplace add dotnet/skills   # then: /plugin install <plugin>@dotnet-agent-skills"
     documentation_url: https://github.com/dotnet/skills
+
+# Detected frameworks that map to an OFFICIAL UPSTREAM SKILL installed with
+# the skills CLI rather than a plugin marketplace. Same posture as
+# language_to_plugin: KITT does not vendor these (the vendored Angular
+# skill was retired 2026-12-08 for exactly this reason). A project install
+# lands in `.claude/skills/`, which both Claude Code and Copilot CLI read.
+# The KITT stack pack's agents consult the installed skill as their deeper
+# framework reference, so recommend it alongside the pack.
+framework_to_skill:
+  angular:
+    skill_name: angular-developer
+    install_command: "npx skills add https://github.com/angular/skills"
+    documentation_url: https://github.com/angular/skills

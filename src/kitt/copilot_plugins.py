@@ -301,8 +301,9 @@ copilot plugin install {core}@{marketplace}
 ```
 
 Install `{core}` first: it carries the MCP server every other pack's
-skills call. KITT commands ship as Agent Skills, so `/kitt-debug` and
-friends are invoked by the same names as on Claude Code.
+skills call. KITT skills keep their names, so `/kitt-doctor` and
+friends are invoked the same way as on Claude Code; any convertible
+command ships as an Agent Skill of the same name.
 
 | Plugin | What it ships |
 |--------|---------------|

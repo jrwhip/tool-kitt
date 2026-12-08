@@ -4,7 +4,7 @@
 {"intent": "please make a skill for this deploy dance", "expected_skill": "kitt-capture-skill"}
 {"intent": "time to update an existing skill when fresh findings refine it, which is what just happened", "expected_skill": "kitt-capture-skill"}
 {"intent": "save today's fix: make a skill for this and file it under python", "expected_skill": "kitt-capture-skill"}
-{"intent": "not a capture, I'm authoring new skills from scratch for the pack", "expected_skill": "kitt-create-agent-skills"}
+{"intent": "not a capture, I am porting a skill I already wrote so Copilot loads it", "expected_skill": "kitt-cross-harness-authoring"}
 {"intent": "deploy this branch to staging", "expected_skill": null}
 {"intent": "list the skills already installed here", "expected_skill": null}
 {"intent": "he has real skill at parallel parking", "expected_skill": null}
