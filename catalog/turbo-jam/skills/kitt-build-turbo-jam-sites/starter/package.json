@@ -1,0 +1,19 @@
+{
+  "name": "site",
+  "private": true,
+  "type": "module",
+  "description": "Development, test and deploy tooling only. Nothing in node_modules ships to the browser.",
+  "scripts": {
+    "serve": "node tools/serve.mjs",
+    "build": "node tools/build.mjs",
+    "test": "playwright test --grep-invert @visual",
+    "test:visual": "playwright test --grep @visual",
+    "check:html": "html-validate --config htmlvalidate.json \"*.html\"",
+    "vendor:turbo": "mkdir -p vendor && curl -fsSL https://unpkg.com/@hotwired/turbo@8.0.23/dist/turbo.es2017-esm.js -o vendor/turbo.es2017-esm.js"
+  },
+  "devDependencies": {
+    "@axe-core/playwright": "4.14.1",
+    "@playwright/test": "1.65.2",
+    "html-validate": "11.27.0"
+  }
+}

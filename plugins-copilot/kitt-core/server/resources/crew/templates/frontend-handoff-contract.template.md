@@ -4,7 +4,7 @@
 >
 > The coder agent updates this document on every API change. The auditor agent blocks merge if the document is out of sync with the code. The frontend team reads it as a work breakdown.
 >
-> This template assumes a REST API. For GraphQL, gRPC, or other contracts, adapt the tables to match your surface.
+> This template assumes a REST API. For GraphQL, gRPC, or other contracts, adapt the tables to match your surface. A project whose `api_contract.kind` is `none` has no API surface and keeps no handoff contract.
 
 ---
 

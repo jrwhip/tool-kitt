@@ -976,7 +976,7 @@ def _embeddings_status_lines(root: Path | None, write_path: Path | None) -> list
 # Deliberately only stacks a shipped pack serves; a stack without a
 # shipped pack gets no seeds (Phase 1 dropped spring-boot's on exactly
 # that ground).
-_KNOWN_SEED_STACKS = {"angular", "fastapi"}
+_KNOWN_SEED_STACKS = {"angular", "fastapi", "turbo-jam"}
 
 
 def _candidate_seed_paths(stack: str) -> list[Path]:
@@ -1020,10 +1020,10 @@ def seed_learnings(target_workspace_path: str, stack_tags: list[str]) -> str:
             root of a multi-package repo). Required; this tool does
             NOT infer the workspace.
         stack_tags: List of stack identifiers to seed. Known values:
-            ``angular``, ``fastapi``. Unknown tags are silently
-            skipped (the seeded set is conservative; stacks without
-            a curated file produce no seeds rather than a generic
-            stub).
+            ``angular``, ``fastapi``, ``turbo-jam``. Unknown tags are
+            silently skipped (the seeded set is conservative; stacks
+            without a curated file produce no seeds rather than a
+            generic stub).
 
     Returns:
         Status string. Begins with ``Seeded`` on success listing the

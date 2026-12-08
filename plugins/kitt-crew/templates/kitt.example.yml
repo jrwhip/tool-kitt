@@ -36,7 +36,9 @@ specs:
   # design_spec: DESIGN_SPEC.md
   # visual_check: npx playwright test --grep @visual
 
-# The machine-readable API contract agents cite. kind: openapi (default) or graphql.
+# Required. The API contract agents cite: kind openapi (default) or graphql,
+# with spec_url and pin; or kind none for a project that exposes and consumes
+# no machine-readable API, with neither field.
 # A pre-rename `openapi:` block (same fields, no kind) is still read as kind: openapi.
 api_contract:
   kind: openapi
@@ -46,6 +48,9 @@ api_contract:
   #   kind: graphql
   #   spec_url: amplify/data/resource.ts
   #   pinned_generator_version: aws-amplify 6.20.0
+  # No-API example (a static site; the crew records its contract checks as
+  # not applicable):
+  #   kind: none
 
 # Optional. Which model each crew role runs on, and how that moves with the
 # requirement's complexity. Every role names its own model; `inherit` is refused.

@@ -2,6 +2,8 @@
 
 from pathlib import Path
 
+import pytest
+
 from kitt.conversion_manifest import (
     AGENT_TIERS,
     COMMAND_TIERS,
@@ -40,6 +42,14 @@ class TestGetTier:
 
     def test_tier2_agent(self):
         assert get_tier("kitt-angular-perfectionist-reviewer", "agent") == 2
+
+    @pytest.mark.parametrize(
+        "name",
+        ["kitt-turbo-jam-architect", "kitt-turbo-jam-perfectionist-reviewer"],
+    )
+    def test_turbo_jam_agents_share_the_stack_pack_tier(self, name: str):
+        assert get_tier(name, "agent") == get_tier("kitt-angular-architect", "agent")
+        assert get_tier(name, "agent") == get_tier("kitt-python-architect", "agent")
 
 
 class TestGetConvertible:

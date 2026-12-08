@@ -1,6 +1,6 @@
 # crew pack
 
-Universal four-role agent crew for disciplined REQ-driven development. One scout, one coder, one tester, one auditor. One REQ per crew run. API-contract-first (OpenAPI or GraphQL). Spec-files-as-authority. Coverage-gated.
+Universal four-role agent crew for disciplined REQ-driven development. One scout, one coder, one tester, one auditor. One REQ per crew run. API-contract-first: every project declares its contract (OpenAPI, GraphQL, or none for a project with no API). Spec-files-as-authority. Coverage-gated.
 
 This pack is the load-bearing surface for any project that wants KITT-driven development discipline: net-new feature work, ongoing iteration on an existing modern project, blocker fixes, frontend handoffs, or legacy migration. The crew does not care where REQs come from; it cares about role separation, model alignment, and the audit gate.
 
@@ -12,7 +12,7 @@ A migration-specific layer (Phase 0 deep analysis, legacy extraction tooling, tr
 claude plugin install kitt-crew@kitt-marketplace
 ```
 
-Every profile in `catalog.yaml` (`angular-team`, `python-ai`, `fullstack`, `everything`) composes this pack.
+Every profile in `catalog.yaml` (`angular-team`, `python-ai`, `fullstack`, `static-sites`, `everything`) composes this pack.
 
 ## What this pack ships
 
@@ -155,7 +155,7 @@ The crew does not run without `kitt.yml`. If it is missing, every agent stops an
 
 ## Pre-flight (run once per project)
 
-The recommended path is `/kitt-init-project` (one operator command) followed by the optional hooks. The skill detects the stack, writes `kitt.yml`, writes the stack-pre-filled coder and tester specs, drops `implementation-tracking.template.md` and `frontend-handoff-contract.template.md`, writes `AGENTS.md` / `CLAUDE.md` / `GEMINI.md` / `.github/copilot-instructions.md`, and seeds `LEARNINGS.md` with curated foundational lessons for the detected stack.
+The recommended path is `/kitt-init-project` (one operator command) followed by the optional hooks. The skill detects the stack, writes `kitt.yml`, writes the stack-pre-filled coder and tester specs, drops `implementation-tracking.template.md` and (for a project with an API) `frontend-handoff-contract.template.md`, writes `AGENTS.md` / `CLAUDE.md` / `GEMINI.md` / `.github/copilot-instructions.md`, and seeds `LEARNINGS.md` with curated foundational lessons for the detected stack.
 
 If you prefer the manual path:
 
@@ -180,5 +180,6 @@ Grounding material from the original extraction lives at `research/seeds/demo-ap
 - A migration-specific pack can depend on this pack and compose on top for migration projects.
 - **`angular`** ships Angular patterns and reviewers. Composed with the crew via the `angular-team`, `fullstack`, and `everything` profiles.
 - **`python`** ships FastAPI/Python patterns and reviewers. Composed via `python-ai`, `fullstack`, and `everything`.
+- **`turbo-jam`** ships Turbo JAM static-site patterns (plain HTML, CSS, and ES modules with Hotwire Turbo, Playwright page tests, optional Sveltia CMS whose one dependency-free deploy script is the only build step). Its projects declare `api_contract.kind: none`. Composed via `static-sites` and `everything`.
 - **`_core`** ships the prompt-log Stop hook and git-branch-guard PreToolUse hook that the project setup section above references.
 - **`auditors`** ships skill/command/subagent quality auditors. Useful when authoring new packs but not required for crew runs.

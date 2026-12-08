@@ -1,0 +1,35 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title data-cms-text="Page not found | {site.name}">Page not found | Example Bakery</title>
+    <meta name="robots" content="noindex">
+    <!-- This page is served at any path depth, so every URL in it must start with "/". -->
+    <link rel="stylesheet" href="/css/site.css?v=1" data-turbo-track="reload">
+    <script type="module" src="/vendor/turbo.es2017-esm.js?v=8.0.23" data-turbo-track="reload"></script>
+    <script type="module" src="/js/site.js?v=1" data-turbo-track="reload"></script>
+  </head>
+  <body>
+    <a class="skip-link" href="#main">Skip to content</a>
+    <header class="site-header">
+      <a class="brand" href="/" data-cms-text="{site.name}">Example Bakery</a>
+      <nav aria-label="Main">
+        <a href="/">Home</a>
+        <a href="/about">About</a>
+      </nav>
+    </header>
+
+    <main id="main">
+      <h1>Page not found</h1>
+      <p>That page does not exist. <a href="/">Go to the home page</a>.</p>
+    </main>
+
+    <footer class="site-footer">
+      <p>
+        <span data-cms-text="{site.name}">Example Bakery</span> ·
+        <a href="tel:5550100100" data-cms-href="tel:{site.phone|tel}" data-cms-text="{site.phone}">(555) 010-0100</a>
+      </p>
+    </footer>
+  </body>
+</html>

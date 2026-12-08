@@ -1,0 +1,145 @@
+/* Site styles. Plain CSS, no preprocessor. Linked from every page with a ?v=
+   query and data-turbo-track="reload" so a change reaches returning visitors. */
+
+:root {
+  --ink: #1d1d1b;
+  --muted: #55554f;
+  --paper: #fbfaf7;
+  --accent: #8a3b12;
+  --line: #d9d6cc;
+  --measure: 42rem;
+}
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+body {
+  margin: 0;
+  background: var(--paper);
+  color: var(--ink);
+  font: 1.0625rem/1.6 system-ui, sans-serif;
+}
+
+a {
+  color: var(--accent);
+}
+
+:focus-visible {
+  outline: 3px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.skip-link {
+  position: absolute;
+  left: -100vw;
+}
+
+.skip-link:focus {
+  left: 1rem;
+  top: 1rem;
+  padding: 0.5rem 0.75rem;
+  background: var(--paper);
+}
+
+.site-header,
+.site-footer,
+main {
+  max-width: var(--measure);
+  margin: 0 auto;
+  padding: 1rem 1.25rem;
+}
+
+.site-header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 0.5rem 1.5rem;
+  border-bottom: 1px solid var(--line);
+}
+
+.brand {
+  font-weight: 700;
+  font-size: 1.25rem;
+  text-decoration: none;
+  color: var(--ink);
+}
+
+nav a {
+  margin-left: 1rem;
+}
+
+nav a[aria-current="page"] {
+  color: var(--ink);
+  font-weight: 700;
+  text-decoration: none;
+}
+
+h1 {
+  font-size: clamp(1.75rem, 5vw, 2.5rem);
+  line-height: 1.15;
+}
+
+.hours {
+  padding: 0;
+  list-style: none;
+}
+
+.hours li {
+  padding: 0.35rem 0;
+  border-bottom: 1px solid var(--line);
+}
+
+form {
+  display: grid;
+  gap: 0.35rem;
+  max-width: 28rem;
+}
+
+label {
+  margin-top: 0.5rem;
+  font-weight: 600;
+}
+
+input,
+textarea,
+button {
+  font: inherit;
+  padding: 0.5rem 0.6rem;
+  border: 1px solid var(--muted);
+  border-radius: 4px;
+}
+
+button {
+  justify-self: start;
+  margin-top: 0.75rem;
+  padding-inline: 1.25rem;
+  background: var(--accent);
+  border-color: var(--accent);
+  color: #fff;
+  cursor: pointer;
+}
+
+button[disabled] {
+  opacity: 0.6;
+  cursor: progress;
+}
+
+.form-status {
+  min-height: 1.6em;
+  margin: 0.5rem 0 0;
+}
+
+.form-status[data-state="error"] {
+  color: #a11212;
+}
+
+.site-footer {
+  margin-top: 2rem;
+  border-top: 1px solid var(--line);
+  color: var(--muted);
+  font-size: 0.9375rem;
+}

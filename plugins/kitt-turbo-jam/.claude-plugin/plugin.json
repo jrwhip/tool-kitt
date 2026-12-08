@@ -1,0 +1,15 @@
+{
+  "name": "kitt-turbo-jam",
+  "description": "Turbo JAM static sites: plain HTML, CSS, and ES modules with Hotwire Turbo, Playwright page tests, optional Sveltia CMS whose one dependency-free deploy script is the only build step",
+  "version": "1.0.0-dev.9",
+  "author": {
+    "name": "Jared Whipple"
+  },
+  "license": "MIT",
+  "keywords": [
+    "frontend",
+    "html",
+    "turbo",
+    "static"
+  ]
+}

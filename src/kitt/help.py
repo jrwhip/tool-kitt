@@ -20,7 +20,7 @@ from .catalog import (
 
 HELP_TOPICS = {
     "overview": "What KITT is, and what it deliberately is not",
-    "packs": "The six catalog packs and the profiles over them",
+    "packs": "The seven catalog packs and the profiles over them",
     "tools": "The 23 MCP tools, by group",
     "cli": "The kitt command line surface",
     "learnings": "The learnings corpus, retrieval, and curation",
@@ -89,7 +89,7 @@ def _help_overview(workspace: Path | None = None) -> str:
         "               shared corpus, validating a contract against a",
         "               schema, scanning files, scoring routing fixtures.",
         "",
-        "  Catalog      Six packs of Claude Code commands, skills, and",
+        "  Catalog      Seven packs of Claude Code commands, skills, and",
         "               agents under `catalog/`. Content, not code.",
         "",
         "WHAT KITT DOES NOT DO",
@@ -172,7 +172,7 @@ def _help_tools(workspace: Path | None = None) -> str:
         "                          validated; malformed entries are rejected.",
         "  learnings_path          Resolve the corpus path for a workspace.",
         "  seed_learnings          Copy stack-tagged seed entries into a new",
-        "                          corpus (angular, fastapi).",
+        "                          corpus (angular, fastapi, turbo-jam).",
         "  curate_learnings        Deduplicate and compact an existing corpus.",
         "",
         "CREW SUBSTRATE (7)",
@@ -298,7 +298,7 @@ def _help_learnings(workspace: Path | None = None) -> str:
         "SEEDS",
         "",
         "  seed_learnings copies stack-tagged starter entries from",
-        "  catalog/crew/data/learnings-seed/ (angular, fastapi)",
+        "  catalog/crew/data/learnings-seed/ (angular, fastapi, turbo-jam)",
         "  into a new workspace corpus.",
     ]
     return "\n".join(lines)

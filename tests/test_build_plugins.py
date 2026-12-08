@@ -235,7 +235,7 @@ class TestMarketplaceManifest:
         assert sorted(listed) == on_disk
         assert listed == [plan.name for plan in built.plugins]
 
-    def test_the_expected_six_plugins_are_emitted(self, built: BuildResult):
+    def test_the_expected_seven_plugins_are_emitted(self, built: BuildResult):
         assert [plan.name for plan in built.plugins] == [
             "kitt-core",
             "kitt-angular",
@@ -243,6 +243,7 @@ class TestMarketplaceManifest:
             "kitt-crew",
             "kitt-meta",
             "kitt-python",
+            "kitt-turbo-jam",
         ]
 
 

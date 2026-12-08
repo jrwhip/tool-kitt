@@ -39,6 +39,10 @@ if TYPE_CHECKING:
 
 logger = logging.getLogger(LOGGER_NAME)
 
+#: ``api_contract.kind`` for a project with no machine-readable API
+#: contract. Shared with :mod:`.kitt_yml`, which emits it.
+API_CONTRACT_KIND_NONE = "none"
+
 
 # -----------------------------------------------------------------------------
 # Typed detection output
@@ -411,17 +415,163 @@ def _detect_nx_app(app_path: Path, workspace: Path) -> StackProfile | None:
     )
 
 
+_TURBO_PACKAGE = "@hotwired/turbo"
+_SITE_INDEX = "index.html"
+
+# Bounds on the Turbo evidence scan. A static site is small; these caps
+# keep a misdirected scan (a home directory, a vendored monolith) cheap:
+# at most 2000 directory entries walked, 25 root pages read at 64 KiB
+# each, and 2 KiB of a vendored file read for its version banner.
+_TURBO_SCAN_MAX_DEPTH = 3
+_TURBO_SCAN_MAX_ENTRIES = 2000
+_SITE_HTML_MAX_FILES = 25
+_SNIFF_BYTES = 64 * 1024
+_VERSION_SNIFF_BYTES = 2048
+
+# A vendored Turbo build: ``turbo.es2017-esm.js``, ``turbo.min.js``,
+# ``turbo.mjs``. ``turbo.json`` (Turborepo's config) does not match.
+_TURBO_FILE_RE = re.compile(r"^turbo[\w.\-]*\.m?js$", re.IGNORECASE)
+# An HTML page that loads Turbo: the package name (import map, CDN URL,
+# bare import), a ``<script src>`` whose path mentions turbo, an
+# ``import`` whose specifier does, or any quoted ``.js``/``.mjs`` path
+# that does (an import-map value).
+_HTML_TURBO_REF_RE = re.compile(
+    r"@hotwired/turbo"
+    r"|<script\b[^>]*\bsrc\s*=\s*[\"'][^\"']*turbo[^\"']*[\"']"
+    r"|\bimport\b[^;\"']*[\"'][^\"']*turbo[^\"']*[\"']"
+    r"|[\"'][^\"'\s]*turbo[^\"'\s]*\.m?js[\"']",
+    re.IGNORECASE,
+)
+# Version in a vendored file's license banner (``Turbo 8.0.4``) or in a
+# CDN reference (``@hotwired/turbo@8.0.4``).
+_TURBO_BANNER_VERSION_RE = re.compile(r"\bturbo\s+v?(\d+\.\d+(?:\.\d+)?[\w.\-]*)", re.IGNORECASE)
+_TURBO_CDN_VERSION_RE = re.compile(r"@hotwired/turbo@v?(\d+\.\d+(?:\.\d+)?[\w.\-]*)")
+
+
+def _read_head(path: Path, size: int) -> str | None:
+    """The first ``size`` bytes of ``path`` as text, or ``None`` if unreadable."""
+    try:
+        with path.open("rb") as fh:
+            return fh.read(size).decode("utf-8", errors="replace")
+    except OSError as e:
+        logger.debug("Cannot read %s: %s", path, e)
+        return None
+
+
+def _find_vendored_turbo(target_path: Path) -> Path | None:
+    """A vendored Turbo build within :data:`_TURBO_SCAN_MAX_DEPTH` levels.
+
+    Breadth-first, sorted per directory so the result is reproducible,
+    skipping dot-directories and the container scan's build/vendor
+    noise (``node_modules`` among them). Stops after
+    :data:`_TURBO_SCAN_MAX_ENTRIES` directory entries.
+    """
+    queue: list[tuple[Path, int]] = [(target_path, 0)]
+    seen = 0
+    while queue:
+        directory, depth = queue.pop(0)
+        try:
+            entries = sorted(directory.iterdir())
+        except OSError:
+            continue
+        for entry in entries:
+            seen += 1
+            if seen > _TURBO_SCAN_MAX_ENTRIES:
+                return None
+            name = entry.name
+            if entry.is_dir():
+                if (
+                    depth < _TURBO_SCAN_MAX_DEPTH
+                    and not name.startswith(".")
+                    and name not in _CONTAINER_SCAN_SKIP_DIRS
+                ):
+                    queue.append((entry, depth + 1))
+            elif _TURBO_FILE_RE.match(name):
+                return entry
+    return None
+
+
+def _detect_static_site_target(
+    target_path: Path, workspace: Path, node_profile: StackProfile | None
+) -> StackProfile | None:
+    """Classify a static site: a root ``index.html``, no framework.
+
+    A site that loads Hotwire Turbo is ``turbo-jam``. The evidence is
+    ``@hotwired/turbo`` in package.json, a vendored ``turbo*.js`` /
+    ``turbo*.mjs`` file within three directory levels, or a root-level
+    ``*.html`` page that references Turbo. Without that evidence a
+    directory with a ``package.json`` stays the plain Node profile the
+    caller already has (``node_profile``); a directory with no other
+    marker at all is a plain static site (``framework`` ``None``).
+    """
+    if not (target_path / _SITE_INDEX).is_file():
+        return None
+
+    deps: dict[str, Any] = {}
+    if node_profile is not None:
+        pkg = _safe_load_json(target_path / "package.json") or {}
+        for key in ("dependencies", "devDependencies"):
+            block = pkg.get(key)
+            if isinstance(block, dict):
+                deps.update(block)
+
+    turbo_version: str | None = None
+    has_turbo = _TURBO_PACKAGE in deps
+    if has_turbo and isinstance(deps[_TURBO_PACKAGE], str):
+        turbo_version = deps[_TURBO_PACKAGE]
+
+    if not has_turbo:
+        vendored = _find_vendored_turbo(target_path)
+        if vendored is not None:
+            has_turbo = True
+            head = _read_head(vendored, _VERSION_SNIFF_BYTES) or ""
+            m = _TURBO_BANNER_VERSION_RE.search(head)
+            turbo_version = m.group(1) if m else None
+
+    if not has_turbo:
+        pages = sorted(target_path.glob("*.html"))[:_SITE_HTML_MAX_FILES]
+        for page in pages:
+            text = _read_head(page, _SNIFF_BYTES) or ""
+            if _HTML_TURBO_REF_RE.search(text):
+                has_turbo = True
+                m = _TURBO_CDN_VERSION_RE.search(text)
+                turbo_version = m.group(1) if m else None
+                break
+
+    if not has_turbo and node_profile is not None:
+        return None
+
+    rel = target_path.relative_to(workspace).as_posix() if target_path != workspace else "."
+    return StackProfile(
+        target_path=rel,
+        language="html",
+        framework="turbo-jam" if has_turbo else None,
+        framework_version=turbo_version,
+        package_manager=node_profile.package_manager if node_profile else None,
+        test_runner="playwright" if "@playwright/test" in deps else None,
+    )
+
+
 def _detect_target(target_path: Path, workspace: Path) -> StackProfile | None:
     """Run all language detectors on a target dir; first hit wins.
 
     Order: Node first (most common in KITT-adjacent work), then Java,
-    Python, Rust, Go, .NET. A target with both `package.json` and a
-    backend marker is unusual but resolved by Node priority. Nx apps
-    (``project.json`` only, no per-app ``package.json``) are handled by
-    a dedicated helper.
+    Python, Rust, Go, .NET, then a static site (a root ``index.html``).
+    A target with both `package.json` and a backend marker is unusual
+    but resolved by Node priority. A package.json with no recognised
+    framework (dev tools only, or ``@hotwired/turbo``) beside an
+    ``index.html`` is a Turbo JAM site when it shows Turbo evidence;
+    angular, react, vue and next win outright. Nx apps (``project.json``
+    only, no per-app ``package.json``) are handled by a dedicated helper.
     """
+    node = _detect_node_target(target_path, workspace)
+    if node is not None:
+        if node.framework is None:
+            site = _detect_static_site_target(target_path, workspace, node)
+            if site is not None:
+                return site
+        return node
     for detector in (
-        _detect_node_target,
         _detect_java_target,
         _detect_python_target,
         _detect_rust_target,
@@ -431,7 +581,7 @@ def _detect_target(target_path: Path, workspace: Path) -> StackProfile | None:
         profile = detector(target_path, workspace)
         if profile:
             return profile
-    return None
+    return _detect_static_site_target(target_path, workspace, None)
 
 
 # -----------------------------------------------------------------------------
@@ -636,18 +786,24 @@ def _summarize_kitt_yml(data: Any) -> dict[str, Any]:
             "audit_report": specs.get("audit_report"),
         }
     # API contract: the machine-readable surface agents cite (OpenAPI
-    # document or GraphQL schema). The section was named ``openapi``
-    # before GraphQL projects existed; a legacy ``openapi:`` block is
-    # read as ``api_contract`` with ``kind: openapi`` so those projects
-    # keep working. ``api_contract`` wins when both are present.
+    # document or GraphQL schema), or ``kind: none`` for a project that
+    # has no API (a static site), which carries no spec_url or pin. The
+    # section was named ``openapi`` before GraphQL projects existed; a
+    # legacy ``openapi:`` block is read as ``api_contract`` with
+    # ``kind: openapi`` so those projects keep working. ``api_contract``
+    # wins when both are present.
     raw_contract = data.get("api_contract")
     legacy_openapi = data.get("openapi")
     if isinstance(raw_contract, dict):
-        summary["api_contract"] = {
-            "kind": raw_contract.get("kind") or "openapi",
-            "spec_url": raw_contract.get("spec_url"),
-            "pinned_generator_version": raw_contract.get("pinned_generator_version"),
-        }
+        contract_kind = raw_contract.get("kind") or "openapi"
+        if contract_kind == API_CONTRACT_KIND_NONE:
+            summary["api_contract"] = {"kind": API_CONTRACT_KIND_NONE}
+        else:
+            summary["api_contract"] = {
+                "kind": contract_kind,
+                "spec_url": raw_contract.get("spec_url"),
+                "pinned_generator_version": raw_contract.get("pinned_generator_version"),
+            }
     elif isinstance(legacy_openapi, dict):
         summary["api_contract"] = {
             "kind": "openapi",

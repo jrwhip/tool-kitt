@@ -25,16 +25,17 @@ List one or two example projects (your team's own or publicly available) that em
 
 ## Build and Test Commands
 
-The coder runs these commands to verify work before marking a requirement complete. List them explicitly so the coder does not have to guess.
+The coder runs these commands to verify work before marking a requirement complete. List them explicitly so the coder does not have to guess. A project with no build step says so in the compile and artifact rows and names, in the serve row, the command that serves the site so every page can be loaded; that check is the build condition of the coverage gate (section 22).
 
 | Purpose | Command |
 |---|---|
-| Compile or type-check | `[STACK: e.g. mvn compile, tsc --noEmit, cargo check]` |
+| Compile or type-check | `[STACK: e.g. mvn compile, tsc --noEmit, cargo check; or "none: no build step"]` |
+| Serve locally (no-build projects) | `[STACK: e.g. a static file server over the site root; delete the row when the project builds]` |
 | Run unit tests | `[STACK: e.g. mvn test -Dtest=unit, vitest run]` |
 | Run component or integration tests | `[STACK]` |
 | Run the full test suite | `[STACK]` |
 | Lint or format | `[STACK]` |
-| Build a deployable artifact | `[STACK]` |
+| Build a deployable artifact | `[STACK: or "none: the deployed site is the files as written"]` |
 
 ---
 
@@ -121,9 +122,9 @@ If there are no structural decisions for this session, state that explicitly: "N
 
 ## 4. API Spec and Client Generation
 
-**Universal pattern:** the API contract is one artifact, authored once on the backend and consumed by the frontend. The backend owns the contract: an OpenAPI spec generated from code annotations, or a GraphQL schema (`api_contract.kind` in `kitt.yml`). The frontend generates typed client code from that contract. Neither side writes client code or schemas by hand.
+**Universal pattern (projects with an API):** the API contract is one artifact, authored once on the backend and consumed by the frontend. The backend owns the contract: an OpenAPI spec generated from code annotations, or a GraphQL schema (`api_contract.kind` in `kitt.yml`). The frontend generates typed client code from that contract. Neither side writes client code or schemas by hand.
 
-**A machine-readable API contract is mandatory for projects using this pack.** A project with no contract is not in scope. If the target backend cannot produce one, stop here and address that first. The rest of this section is written for `kind: openapi`; a GraphQL project rewrites 4a–4c for its schema and client-generation tooling (schema file is authored, not generated; generated types are regenerated, never hand-edited; the same lockstep pin applies).
+**Every project declares its contract in `kitt.yml` `api_contract`.** A project with an API declares `kind: openapi` or `graphql`, and its machine-readable contract is mandatory: if the target backend cannot produce one, stop here and address that first. The rest of this section is written for `kind: openapi`; a GraphQL project rewrites 4a–4c for its schema and client-generation tooling (schema file is authored, not generated; generated types are regenerated, never hand-edited; the same lockstep pin applies). A project that exposes and consumes no machine-readable API (a static site, for instance) declares `kind: none` and replaces this section and section 12 with one line saying so; a change that would give it an API is a declaration mismatch the coder stops and reports.
 
 This section has three halves. Backend projects fill in 4a. Frontend projects fill in 4b. Any project that overrides generator output (frontend always, backend sometimes) fills in 4c.
 
@@ -419,11 +420,11 @@ Anything the above sections did not cover. Examples: file upload handling, webso
 
 **Universal rule:** a REQ does not advance from `🔄 In Progress` to `✅ Implemented` until the coverage gate passes. The gate is owned and stated by the crew orchestrator (`kitt-run-crew`); this section supplies the stack-specific commands and floors for its five conditions and does not redefine ownership. **The orchestrator — never the coder — flips the status to `✅`**, and only when all five conditions are met:
 
-1. **Build passes.** `[STACK: build command]` exits 0.
+1. **Build passes.** `[STACK: build command]` exits 0. A project with no build step states that here and names the check that replaces it: `[STACK: e.g. the serve command plus the test that loads every page]` shows the site serves and every page loads.
 2. **Tests pass.** `[STACK: full test command]` exits 0. Zero new failures.
-3. **Traceability.** Every acceptance criterion of the REQ maps to at least one named test in the tester's criterion→test map; a zero-test criterion fails the gate. Line coverage ≥ `[STACK: floor, e.g. 80%]` and branch coverage ≥ `[STACK: floor, e.g. 70%]` are measured and **recorded as diagnostics** (see `[STACK: tester-spec path]` section 6); the map, not the percentage, is what passes.
-4. **Handoff contract current.** If the REQ changed the API surface (new endpoint, removed endpoint, changed status code, changed request or response shape, changed header), `[STACK: handoff contract path]` has a line item covering the change with a contract reference that resolves against the published API contract (JSON Pointer for OpenAPI; operation / type name for GraphQL).
-5. **Static-analysis quality gate passes.** The project's configured static-analysis tool (e.g. SonarCloud, SonarQube, ruff, ESLint, or equivalent) reports the configured Quality Gate as `Passed` for the latest scan covering this REQ's commits. Critical, blocker, and major issues introduced by this REQ count as failures even when the project's overall gate would otherwise pass.
+3. **Traceability.** Every acceptance criterion of the REQ maps to at least one named test in the tester's criterion→test map; a zero-test criterion fails the gate. The tester spec's coverage measure (see `[STACK: tester-spec path]` section 6) is measured and **recorded as a diagnostic**: line coverage ≥ `[STACK: floor, e.g. 80%]` and branch coverage ≥ `[STACK: floor, e.g. 70%]` for a code stack, or for a static site every page, navigation path, and form covered by a named test. The map, not the measure, is what passes.
+4. **Handoff contract current.** If the REQ changed the API surface (new endpoint, removed endpoint, changed status code, changed request or response shape, changed header), `[STACK: handoff contract path]` has a line item covering the change with a contract reference that resolves against the published API contract (JSON Pointer for OpenAPI; operation / type name for GraphQL). `api_contract.kind: none`: not applicable, recorded as such in the audit report.
+5. **Static-analysis quality gate passes.** The project's configured static-analysis tool (e.g. SonarCloud, SonarQube, ruff, ESLint, an HTML validator, or equivalent), run by the command the tester spec names, reports the configured Quality Gate as `Passed` for the latest scan covering this REQ's commits. Critical, blocker, and major issues introduced by this REQ count as failures even when the project's overall gate would otherwise pass.
 
 If any condition fails, the REQ stays `🔄` and the failure is logged in the implementation-tracking document's `coverage_status` field for that log entry.
 
@@ -431,7 +432,7 @@ The auditor verifies all five conditions independently before issuing an `UNBLOC
 
 **This stack (static-analysis gate):**
 
-- [STACK: platform, e.g. SonarCloud, SonarQube self-hosted, ruff/mypy CI gate, ESLint CI gate, none-yet]
+- [STACK: platform, e.g. SonarCloud, SonarQube self-hosted, ruff/mypy CI gate, ESLint CI gate, HTML/CSS validator CI gate, none-yet]
 - [STACK: project key or organization, e.g. `your-org_your-repo` on `your-org` org]
 - [STACK: how the scan runs, e.g. `mvn sonar:sonar -Dsonar.token=$SONAR_TOKEN` locally and via `.github/workflows/sonar.yml` on every push, or `ruff check .` / `eslint .` locally and via CI on every push]
 - [STACK: where the gate result is fetched from, e.g. `GET /api/qualitygates/project_status?projectKey=<key>` against the platform's API; auditor reads the response]
