@@ -1,0 +1,52 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title data-cms-text="{site.name}">Example Bakery</title>
+    <meta name="description" content="Bread and pastries baked every morning." data-cms-content="{site.description}">
+    <!-- Root-absolute URLs only. ?v= plus data-turbo-track is the cache-busting rule:
+         bump the number by hand on a no-build site; tools/build.mjs stamps a hash on a CMS site. -->
+    <link rel="stylesheet" href="/css/site.css?v=1" data-turbo-track="reload">
+    <script type="module" src="/vendor/turbo.es2017-esm.js?v=8.0.23" data-turbo-track="reload"></script>
+    <script type="module" src="/js/site.js?v=1" data-turbo-track="reload"></script>
+  </head>
+  <body>
+    <a class="skip-link" href="#main">Skip to content</a>
+    <header class="site-header">
+      <a class="brand" href="/" data-cms-text="{site.name}">Example Bakery</a>
+      <nav aria-label="Main">
+        <a href="/">Home</a>
+        <a href="/about">About</a>
+      </nav>
+    </header>
+
+    <main id="main">
+      <h1 data-cms-text="{site.tagline}">Bread and pastries baked every morning.</h1>
+
+      <section aria-labelledby="hours-heading">
+        <h2 id="hours-heading">Hours</h2>
+        <ul class="hours">
+          <!--cms-each:site.hours-->
+          <li><span data-cms-text="{days}">Monday to Friday</span>: <span data-cms-text="{time}">7am to 5pm</span></li>
+          <!--/cms-each-->
+        </ul>
+      </section>
+
+      <section aria-labelledby="find-heading">
+        <h2 id="find-heading">Find us</h2>
+        <p data-cms-text="{site.address.street}, {site.address.city}">100 Example Street, Springfield</p>
+        <p>
+          <a href="https://www.google.com/maps/search/?api=1&amp;query=100%20Example%20Street%2C%20Springfield" data-cms-href="https://www.google.com/maps/search/?api=1&query={site.address.street|urlencode}%2C%20{site.address.city|urlencode}">Open in Google Maps</a>
+        </p>
+      </section>
+    </main>
+
+    <footer class="site-footer">
+      <p>
+        <span data-cms-text="{site.name}">Example Bakery</span> ·
+        <a href="tel:5550100100" data-cms-href="tel:{site.phone|tel}" data-cms-text="{site.phone}">(555) 010-0100</a>
+      </p>
+    </footer>
+  </body>
+</html>

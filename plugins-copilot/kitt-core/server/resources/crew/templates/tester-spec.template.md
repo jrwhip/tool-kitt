@@ -10,7 +10,7 @@
 
 > **Target stack:** [STACK]
 > **Test framework:** [STACK: e.g. JUnit 5 + Mockito + MockMvc, Vitest + Testing Library, pytest + httpx]
-> **Coverage tool:** [STACK: e.g. JaCoCo, c8, coverage.py]
+> **Coverage measure and tool:** [STACK: e.g. line/branch via JaCoCo, c8, coverage.py; or pages/paths/forms counted against the criterion→test map (section 6)]
 
 ---
 
@@ -23,7 +23,7 @@ The tester agent reads these before writing any tests.
 | Implementation tracking | `[STACK: e.g. CURRENT_REQUIREMENTS.md]` | Which REQs need coverage, which need disabled stubs, which need nothing. Also carries the pinned `spec_version` and `generator_version`. |
 | Extracted requirements | `[STACK: e.g. LEGACY_REQUIREMENTS.md]` | Acceptance criteria for each REQ |
 | Coder spec | `[STACK: e.g. CODER_SPEC.md]` | What the production code is supposed to look like, the Migration Context for this session, and the coverage gate definition (section 22). |
-| API contract | `[STACK: e.g. /v3/api-docs, specs/openapi.json, schema.graphql; in a KITT workspace the backend member's, e.g. <workspace_root>/<backend.path>/specs/openapi.json]` | Source of truth for operation shapes, status codes or result types, and model types (`api_contract.spec_url` in `kitt.yml`). Tests assert against types generated from the contract, not against hand-copied types. |
+| API contract | `[STACK: e.g. /v3/api-docs, specs/openapi.json, schema.graphql; in a KITT workspace the backend member's, e.g. <workspace_root>/<backend.path>/specs/openapi.json]` | Source of truth for operation shapes, status codes or result types, and model types (`api_contract.spec_url` in `kitt.yml`). Tests assert against types generated from the contract, not against hand-copied types. A project with `api_contract.kind: none` deletes this row. |
 
 ---
 
@@ -190,23 +190,27 @@ If the target code does not handle time zones in any meaningful way, delete this
 
 ## 6. Coverage Standards
 
-- **Line coverage floor:** [STACK: e.g. 80%]
-- **Branch coverage floor:** [STACK: e.g. 70%]
+**Coverage measure.** This section defines what counts as covered for this project. A code stack measures line and branch coverage against floors. A static site counts its surfaces instead: every page, every navigation path between pages, and every form, each covered by a named test.
+
+- **Measure:** [STACK: `line / branch`, or `pages / navigation paths / forms`]
+- **Line coverage floor:** [STACK: e.g. 80%; delete for a surface measure]
+- **Branch coverage floor:** [STACK: e.g. 70%; delete for a surface measure]
+- **Surface inventory:** [STACK: for a surface measure, how each denominator is enumerated, e.g. every `*.html` page under the site root, every internal link between pages, every `<form>`; delete for line/branch]
 - **Excluded classes or files:** [STACK: generated code, configuration classes, main entry points]
-- **Generated code is always excluded.** Files produced by the OpenAPI generator (see coder spec section 4) do not count toward either coverage numerator or denominator. Verify the exclusion pattern in the coverage tool config matches the generator's actual output path.
+- **Generated code is always excluded.** Files produced by a contract generator (see coder spec section 4) do not count toward either coverage numerator or denominator. Verify the exclusion pattern in the coverage tool config matches the generator's actual output path.
 
 ### Coverage gate (contract with the coder and auditor)
 
-The coverage gate is a five-condition contract owned and stated by the crew orchestrator (`kitt-run-crew`); the coder spec's section 22 carries its stack-specific commands and floors. The tester spec's job is to make conditions 3 (traceability: the criterion→test map, with line/branch coverage recorded as diagnostics) and 5 (static-analysis Quality Gate; see section 7 of this spec) verifiable and recorded. On every tester-agent run, the tester:
+The coverage gate is a five-condition contract owned and stated by the crew orchestrator (`kitt-run-crew`); the coder spec's section 22 carries its stack-specific commands and floors. The tester spec's job is to make conditions 3 (traceability: the criterion→test map, with the coverage measure above recorded as a diagnostic) and 5 (static-analysis Quality Gate; see section 7 of this spec) verifiable and recorded. On every tester-agent run, the tester:
 
-1. Runs the full coverage command after writing tests and confirms line and branch coverage meet or exceed the floors above.
-2. Records the measured coverage in the implementation-tracking document's `coverage_status` field on the log entry for the current REQ, in the canonical format defined in section 7: `line XX% / branch YY% / static_analysis: PASS|FAIL (reason) / gate: PASS|FAIL (reason)`. There is exactly one format; the auditor parses it.
+1. Runs the full coverage command after writing tests and confirms the measure meets the floors above: line and branch at or above their floors, or every inventoried page, navigation path, and form exercised by a named test.
+2. Records the measured coverage in the implementation-tracking document's `coverage_status` field on the log entry for the current REQ, in the canonical format defined in section 7: `line XX% / branch YY% / static_analysis: PASS|FAIL (reason) / gate: PASS|FAIL (reason)`, or with a surface measure `pages N/M / paths N/M / forms N/M / static_analysis: PASS|FAIL (reason) / gate: PASS|FAIL (reason)`. The measure leads and `static_analysis` and `gate` close; the auditor parses that shape.
 3. Records the criterion→test map on the same log entry: every acceptance criterion names the test(s) exercising it; an untestable criterion gets an explicit reason, never silence. Coverage floors are a working target and honesty check, not the pass metric — traceability is.
 4. Does not mark a REQ's tests complete while a criterion has zero tests or measured coverage is silently short of the recorded value. If coverage is short, the tester either adds tests to close the gap or flags the gap in the tracking document with a concrete description (e.g., "REQ-X-2 missing: 404 path, 406 business-rule-reject path").
 
 The auditor cross-checks the tracking document's `coverage_status` against a fresh coverage report. Drift between the two is a BLOCKER finding. A tester marking coverage as PASS when a fresh report shows FAIL is a BLOCKER finding.
 
-**What the auditor checks:** coverage targets are met per package; no untested public service method; no untested HTTP-status-code path per endpoint; every endpoint covered by a test has a contract reference (JSON Pointer for OpenAPI; operation / type name for GraphQL) matching the API contract's current state.
+**What the auditor checks:** the coverage measure meets its floors (per package for line/branch; per page, navigation path, and form for a surface measure); no untested public service method; no untested HTTP-status-code path per endpoint; on a contract project, every endpoint covered by a test has a contract reference (JSON Pointer for OpenAPI; operation / type name for GraphQL) matching the API contract's current state.
 
 ---
 
@@ -214,11 +218,11 @@ The auditor cross-checks the tracking document's `coverage_status` against a fre
 
 The tester is responsible for triggering the static-analysis scan after writing tests and before reporting `coverage_status: gate: PASS`. Coverage and static-analysis findings are evaluated together; coverage measurement alone does not satisfy the gate (see coder spec section 22 condition 5).
 
-**Universal rule:** the tester runs the project's configured static-analysis scan against the latest commit, fetches the Quality Gate result, and includes the verdict in the `coverage_status` field. Format: `line XX% / branch YY% / static_analysis: PASS|FAIL (reason) / gate: PASS|FAIL`. Both `static_analysis` and the overall `gate` must be PASS for the REQ to advance.
+**Universal rule:** the tester runs the project's configured static-analysis scan against the latest commit, fetches the Quality Gate result, and includes the verdict in the `coverage_status` field. Format (section 6's measure leading): `line XX% / branch YY% / static_analysis: PASS|FAIL (reason) / gate: PASS|FAIL`. Both `static_analysis` and the overall `gate` must be PASS for the REQ to advance.
 
 **This stack:**
 
-- **Platform:** [STACK: e.g. SonarCloud, SonarQube self-hosted, ruff/mypy CI gate, ESLint CI gate]
+- **Platform:** [STACK: e.g. SonarCloud, SonarQube self-hosted, ruff/mypy CI gate, ESLint CI gate, HTML/CSS validator CI gate]
 - **Project key:** [STACK: e.g. `your-org_<repo-name>`]
 - **Local scan command:** [STACK: e.g. `mvn -B verify sonar:sonar -Dsonar.token=$SONAR_TOKEN -Dsonar.projectKey=<key>`, or `ruff check .` / `eslint .`]
 - **CI scan workflow:** [STACK: e.g. `.github/workflows/sonar.yml` runs on push to feature branches and on PR open]

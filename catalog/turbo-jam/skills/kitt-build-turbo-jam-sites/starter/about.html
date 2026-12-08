@@ -1,0 +1,57 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title data-cms-text="About | {site.name}">About | Example Bakery</title>
+    <meta name="description" content="About Example Bakery and how to reach us." data-cms-content="About {site.name} and how to reach us.">
+    <link rel="stylesheet" href="/css/site.css?v=1" data-turbo-track="reload">
+    <script type="module" src="/vendor/turbo.es2017-esm.js?v=8.0.23" data-turbo-track="reload"></script>
+    <script type="module" src="/js/site.js?v=1" data-turbo-track="reload"></script>
+  </head>
+  <body>
+    <a class="skip-link" href="#main">Skip to content</a>
+    <header class="site-header">
+      <a class="brand" href="/" data-cms-text="{site.name}">Example Bakery</a>
+      <nav aria-label="Main">
+        <a href="/">Home</a>
+        <a href="/about">About</a>
+      </nav>
+    </header>
+
+    <main id="main">
+      <h1>About</h1>
+      <!--cms-each:site.about-->
+      <p data-cms-text="{.}">We opened in 2012 with one oven and a short menu.</p>
+      <!--/cms-each-->
+
+      <section aria-labelledby="contact-heading">
+        <h2 id="contact-heading">Send a message</h2>
+        <p>Or email <a href="mailto:hello@example.com" data-cms-href="mailto:{site.email}" data-cms-text="{site.email}">hello@example.com</a>.</p>
+
+        <!-- The action is an external service, so Turbo stays out (data-turbo="false")
+             and js/site.js posts the form and reports the result in the page.
+             Replace the action with this site's form endpoint. -->
+        <form action="https://forms.example.com/submit" method="post" data-turbo="false" data-fetch-form
+              data-success="Thanks. Your message was sent."
+              data-failure="Your message could not be sent. Please email or call us instead.">
+          <label for="contact-name">Name</label>
+          <input id="contact-name" name="name" type="text" autocomplete="name" required>
+          <label for="contact-email">Email</label>
+          <input id="contact-email" name="email" type="email" autocomplete="email" required>
+          <label for="contact-message">Message</label>
+          <textarea id="contact-message" name="message" rows="5" required></textarea>
+          <button type="submit">Send</button>
+          <p class="form-status" role="status" data-form-status></p>
+        </form>
+      </section>
+    </main>
+
+    <footer class="site-footer">
+      <p>
+        <span data-cms-text="{site.name}">Example Bakery</span> ·
+        <a href="tel:5550100100" data-cms-href="tel:{site.phone|tel}" data-cms-text="{site.phone}">(555) 010-0100</a>
+      </p>
+    </footer>
+  </body>
+</html>

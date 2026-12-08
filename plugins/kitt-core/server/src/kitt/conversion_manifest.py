@@ -156,6 +156,8 @@ AGENT_TIERS: dict[str, list[str] | dict[str, str]] = {
         "kitt-security-perfectionist-reviewer",
         "kitt-vanilla-web-architect",
         "kitt-vanilla-web-perfectionist-reviewer",
+        "kitt-turbo-jam-architect",
+        "kitt-turbo-jam-perfectionist-reviewer",
     ],
     "tier3": {
         # None currently - all agents are convertible

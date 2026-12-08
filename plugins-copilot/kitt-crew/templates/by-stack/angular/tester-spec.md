@@ -151,5 +151,5 @@ The `crew-designer` role owns these tests; the tester never writes or edits `@vi
 
 - Mechanism: Playwright screenshot assertions (`await expect(page).toHaveScreenshot(...)`), one per appearance acceptance criterion, tagged `@visual`.
 - Command: `specs.visual_check` from `kitt.yml` (canonically `npx playwright test --grep @visual`).
-- Baselines: committed to the repo at Playwright's default `__screenshots__/` layout. **Only the operator commits or updates a baseline.** The designer generates candidates and lists them; a machine-approved baseline grades the screenshot against itself.
+- Baselines: committed to the repo at Playwright's default location, a `<test-file-name>-snapshots/` directory beside each test file, with files named `<name>-<project>-<platform>.png`. **Only the operator commits or updates a baseline.** The designer generates candidates and lists them; a machine-approved baseline grades the screenshot against itself.
 - Coverage rule: a REQ whose acceptance criteria include appearance with no corresponding `@visual` test is a BLOCKER at audit (auditor checklist item 11).

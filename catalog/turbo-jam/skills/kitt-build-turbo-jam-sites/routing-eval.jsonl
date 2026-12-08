@@ -1,0 +1,10 @@
+{"intent": "we are building a Turbo JAM site for a bakery this week", "expected_skill": "kitt-build-turbo-jam-sites"}
+{"intent": "the owner wants to change her own hours, so adding Sveltia CMS to a static site is next", "expected_skill": "kitt-build-turbo-jam-sites"}
+{"intent": "spent the morning debugging Turbo Drive navigation after the menu stopped opening", "expected_skill": "kitt-build-turbo-jam-sites"}
+{"intent": "plan for rebuilding a framework site as plain HTML without changing how it looks", "expected_skill": "kitt-build-turbo-jam-sites"}
+{"intent": "the turborepo cache keeps missing in ci", "expected_skill": null}
+{"intent": "add a turbo frame to the rails checkout view", "expected_skill": null}
+{"intent": "our wordpress theme needs a new footer widget", "expected_skill": null}
+{"intent": "deploy the react app to amplify with a custom domain", "expected_skill": null}
+{"intent": "the car's turbo whistles above three thousand rpm", "expected_skill": null}
+{"intent": "the jam session moved to thursday night", "expected_skill": null}

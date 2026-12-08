@@ -6,6 +6,7 @@
 #
 # Sections:
 #   framework_to_pack:  detected framework -> list of KITT packs to install
+#   language_to_pack:   detected language with no detected framework -> KITT packs
 #   signal_to_mcp:      detected external signal -> MCP server registration
 #   language_to_plugin: detected stack language -> official upstream plugin
 #
@@ -37,6 +38,17 @@ framework_to_pack:
   django:
     - crew
     - python
+  turbo-jam:
+    - crew
+    - turbo-jam
+
+# Detected languages that map to KITT packs when detection found no
+# framework. `html` with `framework: null` is a plain static site; the
+# Turbo JAM pack is the recommended option for it.
+language_to_pack:
+  html:
+    - crew
+    - turbo-jam
 
 # Detected external signals that map to a Claude Code MCP registration.
 #

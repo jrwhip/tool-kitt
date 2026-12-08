@@ -51,6 +51,7 @@ from ._target_paths import (
 from ._target_paths import (
     slug_from_target as _slug_from_target,
 )
+from .stack_detect import API_CONTRACT_KIND_NONE
 
 logger = logging.getLogger(LOGGER_NAME)
 
@@ -207,6 +208,10 @@ def _derive_target_source_root(profile: dict[str, Any], base_package: str | None
         if base_package:
             return f"src/main/java/{base_package.replace('.', '/')}"
         return "src/main/java"
+    if language == "html":
+        # A static site (Turbo JAM or plain): pages, CSS and ES modules
+        # are served from the repo root.
+        return "."
     if framework == "angular":
         return "src/app"
     if framework in {"react", "vue", "next"} or language in {"typescript", "javascript"}:
@@ -230,6 +235,10 @@ def _derive_test_root(profile: dict[str, Any]) -> str:
     test_runner = profile.get("test_runner")
     if language == "java":
         return "src/test/java"
+    if language == "html":
+        # A static site keeps its Playwright suite in a top-level
+        # ``tests/`` directory beside the pages.
+        return "tests"
     if test_runner in {"vitest", "jest", "playwright"}:
         # Frontend test files commonly co-locate next to sources; this is
         # the most generic safe choice that still resolves on a search.
@@ -263,26 +272,61 @@ def _derive_build_file(profile: dict[str, Any], target_dir: Path) -> str:
         return "Cargo.toml"
     if (target_dir / "go.mod").is_file():
         return "go.mod"
+    if profile.get("language") == "html":
+        # A static site with no package.json has no build step. Its root
+        # page is the file that declares how the site is assembled (the
+        # stylesheets, module scripts and Turbo it loads).
+        return "index.html"
     # Fallback to a string that signals to the operator something is off.
     return "TODO"
 
 
+class _ContractProposal(NamedTuple):
+    """The proposed ``api_contract`` block.
+
+    ``comment`` is a TODO for an ``openapi`` block (a field needs human
+    review) and a plain note for a ``none`` block.
+    """
+
+    kind: str
+    spec_url: str | None = None
+    pinned_generator_version: str | None = None
+    comment: str | None = None
+
+
 def _derive_api_contract_section(
     profile: dict[str, Any], workspace_path: str
-) -> tuple[str | None, str | None, str | None]:
-    """Return (spec_url, pinned_generator_version, todo_comment) for `api_contract`.
+) -> _ContractProposal | None:
+    """The proposed ``api_contract`` block for the target, or ``None``.
 
-    Detection only recognises OpenAPI producers (springdoc) and consumers
-    (openapi-generator-cli), so every derived block is ``kind: openapi``.
-    GraphQL projects declare the block by hand; see kitt-yml-schema.md.
-    The todo_comment is set when the field needs human review.
+    Detection recognises OpenAPI producers (springdoc) and consumers
+    (openapi-generator-cli), which get ``kind: openapi``, and Turbo JAM
+    static sites, which have no API and get ``kind: none``. GraphQL
+    projects declare the block by hand; see kitt-yml-schema.md.
+
+    Every recognised backend or frontend framework gets a block, even when
+    detection found no producer or consumer tooling: the crew refuses to
+    run without ``api_contract``, so a proposal that omits it leaves the
+    operator with a project that cannot start. The values are then TODOs
+    to fill in, never silence. A target with no recognised framework
+    still gets nothing; there is no sensible default to offer.
     """
+    framework = profile.get("framework")
+    if framework == "turbo-jam":
+        return _ContractProposal(
+            kind=API_CONTRACT_KIND_NONE,
+            comment=(
+                "A static site has no API contract; the crew skips its "
+                "contract checks."
+            ),
+        )
     role = profile.get("openapi_role")
     if role == "producer":
-        return (
-            "/v3/api-docs",
-            "springdoc-openapi 2.7.0",
-            "Confirm `springdoc-openapi` version matches `pom.xml` or `build.gradle`.",
+        return _ContractProposal(
+            kind="openapi",
+            spec_url="/v3/api-docs",
+            pinned_generator_version="springdoc-openapi 2.7.0",
+            comment="Confirm `springdoc-openapi` version matches `pom.xml` or `build.gradle`.",
         )
     if role == "consumer":
         # Read the workspace-root package.json devDependencies to pin
@@ -330,8 +374,41 @@ def _derive_api_contract_section(
             "Set `spec_url` to the backend's openapi.json path or URL. "
             "Pin must match the backend's `spec_version`."
         )
-        return None, pinned, todo
-    return None, None, None
+        return _ContractProposal(
+            kind="openapi", pinned_generator_version=pinned, comment=todo
+        )
+    if framework == "fastapi":
+        return _ContractProposal(
+            kind="openapi",
+            spec_url="/openapi.json",
+            pinned_generator_version="fastapi TODO",
+            comment=(
+                "FastAPI serves its OpenAPI document at /openapi.json by default; "
+                "confirm the path and pin the FastAPI version as `fastapi <semver>`."
+            ),
+        )
+    if framework in _BACKEND_FRAMEWORKS:
+        return _ContractProposal(
+            kind="openapi",
+            pinned_generator_version="TODO",
+            comment=(
+                "This backend owns the API contract. Set `spec_url` to where it "
+                "publishes its OpenAPI document and pin the tool that produces it "
+                "as `<tool> <semver>`."
+            ),
+        )
+    if framework in _FRONTEND_FRAMEWORKS:
+        return _ContractProposal(
+            kind="openapi",
+            pinned_generator_version="openapi-generator-cli TODO",
+            comment=(
+                "No OpenAPI client generator found in package.json. The frontend "
+                "consumes the backend's contract: set `spec_url` to its openapi.json "
+                "and pin the generator you install, matching the backend's "
+                "`spec_version`."
+            ),
+        )
+    return None
 
 
 # -----------------------------------------------------------------------------
@@ -340,6 +417,10 @@ def _derive_api_contract_section(
 
 
 _BACKEND_FRAMEWORKS = frozenset({"spring-boot", "fastapi", "flask", "django"})
+# Frontend frameworks that consume a backend's OpenAPI contract; each
+# gets the consumer ``api_contract`` default. Static sites (``language:
+# html``, Turbo JAM included) are frontends with no API and are handled
+# on their own.
 _FRONTEND_FRAMEWORKS = frozenset({"angular", "react", "vue", "next"})
 
 _ROLE_TODO = "could not infer; set one of backend | frontend | tests | other."
@@ -356,9 +437,11 @@ def _infer_member_role(profile: dict[str, Any]) -> tuple[str, str | None]:
     Returns ``(role, todo)``; ``todo`` is set when the guess is the
     ``other`` fallback and the operator has to decide. The API-contract
     role is the strongest signal (a producer IS the backend, a consumer
-    IS the frontend); the framework family comes next; a directory with
-    a test runner and no framework is a test suite, and so is an
-    unrecognized directory whose name says so (``tests/``, ``e2e/``).
+    IS the frontend); the framework family comes next, and a static
+    site (``language: html``) is a frontend whatever its test runner; a
+    directory with a test runner and no framework is a test suite, and
+    so is an unrecognized directory whose name says so (``tests/``,
+    ``e2e/``).
     """
     contract_role = profile.get("openapi_role")
     if contract_role == "producer":
@@ -368,7 +451,7 @@ def _infer_member_role(profile: dict[str, Any]) -> tuple[str, str | None]:
     framework = profile.get("framework")
     if framework in _BACKEND_FRAMEWORKS:
         return "backend", None
-    if framework in _FRONTEND_FRAMEWORKS:
+    if framework in _FRONTEND_FRAMEWORKS or profile.get("language") == "html":
         return "frontend", None
     if profile.get("test_runner") and not framework:
         return "tests", None
@@ -593,9 +676,7 @@ def propose_kitt_yml(detection_json: str, target_path: str) -> str:
     source_root = _derive_target_source_root(profile, base_package)
     test_root = _derive_test_root(profile)
     build_file = _derive_build_file(profile, target_dir)
-    spec_url, pinned_version, contract_todo = _derive_api_contract_section(
-        profile, workspace_path
-    )
+    contract = _derive_api_contract_section(profile, workspace_path)
 
     coder_spec_todo = "# TODO: copy from catalog/crew/templates/coder-spec.template.md"
     tester_spec_todo = "# TODO: copy from catalog/crew/templates/tester-spec.template.md"
@@ -632,20 +713,26 @@ def propose_kitt_yml(detection_json: str, target_path: str) -> str:
     lines.append(f"  tester_spec: specs/tester-spec.md  {tester_spec_todo}")
     lines.append("  audit_report: AUDIT_REPORT.md")
 
-    if spec_url is not None or pinned_version is not None:
+    if contract is not None:
         lines.append("")
         lines.append("api_contract:")
-        lines.append("  kind: openapi")
-        # Always emit spec_url when the api_contract block exists; use
-        # `null` plus a TODO comment when the value could not be derived.
-        if spec_url is not None:
-            lines.append(f"  spec_url: {spec_url}")
+        lines.append(f"  kind: {contract.kind}")
+        if contract.kind == API_CONTRACT_KIND_NONE:
+            if contract.comment:
+                lines.append(f"  # {contract.comment}")
         else:
-            lines.append("  spec_url: null")
-        if pinned_version is not None:
-            lines.append(f"  pinned_generator_version: {pinned_version}")
-        if contract_todo:
-            lines.append(f"  # TODO: {contract_todo}")
+            # Always emit spec_url in a contract block that has one; use
+            # `null` plus a TODO comment when the value could not be derived.
+            if contract.spec_url is not None:
+                lines.append(f"  spec_url: {contract.spec_url}")
+            else:
+                lines.append("  spec_url: null")
+            if contract.pinned_generator_version is not None:
+                lines.append(
+                    f"  pinned_generator_version: {contract.pinned_generator_version}"
+                )
+            if contract.comment:
+                lines.append(f"  # TODO: {contract.comment}")
 
     # Requirements source: where the orchestrator pulls the active REQ
     # body from at crew dispatch. Default is `local` so existing
@@ -846,7 +933,7 @@ def write_kitt_yml(
 # -----------------------------------------------------------------------------
 
 
-_KNOWN_STACK_PROFILES = {"angular", "spring-boot", "fastapi"}
+_KNOWN_STACK_PROFILES = {"angular", "spring-boot", "fastapi", "turbo-jam"}
 
 
 def _select_stack_template_sources(
@@ -856,7 +943,7 @@ def _select_stack_template_sources(
 
     Returns ``(stack, coder_src, tester_src)``. Stack-specific
     directories under ``catalog/crew/templates/by-stack/`` (``angular``,
-    ``spring-boot``, ``fastapi``) carry ``coder-spec.md`` /
+    ``spring-boot``, ``fastapi``, ``turbo-jam``) carry ``coder-spec.md`` /
     ``tester-spec.md``. When the detected stack has no shipped
     directory, or the stack is unknown, fall back to the top-level
     generic skeletons ``coder-spec.template.md`` /
@@ -939,8 +1026,8 @@ def write_spec_stubs(
         target_dir: Absolute path of the project directory where the
             ``specs/`` subdir should land. Must already exist.
         detection_json: Output of ``detect_stack``. Used to pick the
-            right per-stack template (Angular, Spring Boot, FastAPI, or
-            generic fallback).
+            right per-stack template (Angular, Spring Boot, FastAPI,
+            Turbo JAM, or generic fallback).
         target_path: Path of the target inside the workspace, as it
             appears in the detection's ``targets`` list.
         overwrite: When ``False`` (default), refuses to overwrite

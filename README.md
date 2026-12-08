@@ -44,9 +44,10 @@ shows what each pack adds to a session's context.
 | Plugin | What it ships |
 |--------|---------------|
 | `kitt-core` | Foundation tools: mental models, debugging, todo management, planning, handoffs, learnings, and the MCP server |
-| `kitt-crew` | The four-role agent crew (scout, coder, tester, auditor): one REQ per run, API-contract-first, spec-files-as-authority |
+| `kitt-crew` | The four-role agent crew (scout, coder, tester, auditor): one REQ per run, API contract declared up front (OpenAPI, GraphQL, or none), spec-files-as-authority |
 | `kitt-angular` | Angular development: component patterns, testing, code review |
 | `kitt-python` | Python development: FastAPI, AI integrations, testing, packaging |
+| `kitt-turbo-jam` | Turbo JAM static sites: plain HTML, CSS, and ES modules with Hotwire Turbo, Playwright page tests, optional Sveltia CMS whose one dependency-free deploy script is the only build step |
 | `kitt-auditors` | Skill, command, and subagent quality auditors |
 | `kitt-meta` | Tools for creating new commands, skills, agents, and hooks |
 

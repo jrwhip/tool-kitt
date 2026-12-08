@@ -4,7 +4,7 @@ packs:
     always_installed: true
 
   crew:
-    description: "Universal four-role agent crew (scout, coder, tester, auditor): one REQ per run, API-contract-first (OpenAPI or GraphQL), spec-files-as-authority, coverage-gated. For any disciplined dev project (net-new, ongoing iteration, blocker fix, or frontend handoff)."
+    description: "Universal four-role agent crew (scout, coder, tester, auditor): one REQ per run, API contract declared up front (OpenAPI, GraphQL, or none), spec-files-as-authority, coverage-gated. For any disciplined dev project (net-new, ongoing iteration, blocker fix, or frontend handoff)."
     tags: [crew, workflow, audit]
 
   angular:
@@ -14,6 +14,10 @@ packs:
   python:
     description: "Python development: FastAPI, AI integrations (Bedrock, Vertex, Pinecone), testing, packaging"
     tags: [backend, python, ai, fastapi]
+
+  turbo-jam:
+    description: "Turbo JAM static sites: plain HTML, CSS, and ES modules with Hotwire Turbo, Playwright page tests, optional Sveltia CMS whose one dependency-free deploy script is the only build step"
+    tags: [frontend, html, turbo, static]
 
   auditors:
     description: "Skill, command, and subagent quality auditors"
@@ -36,6 +40,10 @@ profiles:
     description: "Angular front end + Python/FastAPI backend"
     packs: [crew, angular, python, auditors]
 
+  static-sites:
+    description: "Turbo JAM static sites with Playwright page tests"
+    packs: [crew, turbo-jam, auditors]
+
   everything:
     description: "All packs"
-    packs: [crew, angular, python, auditors, meta-authoring]
+    packs: [crew, angular, python, turbo-jam, auditors, meta-authoring]

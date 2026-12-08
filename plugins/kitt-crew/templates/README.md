@@ -19,7 +19,7 @@ For migration projects, an additional template (`extracted-requirements.template
 
 ## Project config (`kitt.yml`)
 
-`kitt.yml` is the KITT-shared project configuration file, read by every agent on every invocation. It carries the project's slug, source roots, build file, API contract location (`api_contract`: OpenAPI or GraphQL) and pinned generator version, paths to the spec documents, and (for migration projects) the legacy source root, extracted requirements path, schema path, and handoff contract path.
+`kitt.yml` is the KITT-shared project configuration file, read by every agent on every invocation. It carries the project's slug, source roots, build file, API contract declaration (`api_contract`: an OpenAPI or GraphQL contract's location and pinned generator version, or `kind: none` for a project with no machine-readable API), paths to the spec documents, and (for migration projects) the legacy source root, extracted requirements path, schema path, and handoff contract path.
 
 See:
 
@@ -41,7 +41,7 @@ Run `/kitt-init-project` against the target project. The skill detects the stack
 **Targeted (one template at a time):**
 
 - `mcp__plugin_kitt-core_kitt__write_tracking_doc_stub` drops `implementation-tracking.template.md` at the operator-declared `legacy-migration.tracking_doc` path (default `implementation-tracking.md`).
-- `mcp__plugin_kitt-core_kitt__write_handoff_contract_stub` drops `frontend-handoff-contract.template.md` at `legacy-migration.handoff_contract` (default `frontend-handoff-contract.md`). Only meaningful for backend-producer projects.
+- `mcp__plugin_kitt-core_kitt__write_handoff_contract_stub` drops `frontend-handoff-contract.template.md` at `legacy-migration.handoff_contract` (default `frontend-handoff-contract.md`). Only meaningful for backend-producer projects; a `kind: none` project has no API surface to hand off.
 
 Both stub writers refuse to overwrite an existing file by default; pass `overwrite=True` to force.
 

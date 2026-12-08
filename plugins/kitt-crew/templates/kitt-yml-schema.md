@@ -7,7 +7,7 @@
 `kitt.yml` is the per-project configuration file that KITT packs read at the start of every agent invocation. It lives at the project root. It carries:
 
 - Project-level facts every KITT workflow pack needs (slug, source roots, build file, base package).
-- Cross-pack concerns (spec file paths, API contract location and pinned generator version, requirements source).
+- Cross-pack concerns (spec file paths, API contract kind, location, and pinned generator version, requirements source).
 - Pack-specific sections that only the relevant pack reads.
 
 Putting all of these in one file at project root means a project can be served by multiple KITT packs (legacy-migration, java, angular, future workflow packs) without accumulating `.legacy-migration.yml`, `.java.yml`, `.angular.yml`, etc. side by side. Each pack reads the shared sections it needs plus its own pack-specific section.
@@ -26,7 +26,7 @@ If `kitt.yml` is missing at the resolved path, the tool stops and reports an err
 ```yaml
 project:        # required, pack-agnostic
 specs:          # required, pack-agnostic
-api_contract:   # required by the crew pack: the machine-readable API contract (OpenAPI or GraphQL)
+api_contract:   # required by the crew pack: the project's API contract (OpenAPI, GraphQL, or none)
 crew:           # optional, crew pack: per-role models and complexity escalation
 requirements:   # optional, pack-agnostic; defaults to source: local when absent
 learnings:      # optional, pack-agnostic; semantic-search (CRAG) configuration
@@ -82,13 +82,15 @@ Pack-agnostic. The authoritative documents the agents read on every invocation. 
 
 ## Section: `api_contract`
 
-The machine-readable API contract that crew agents cite instead of hand-copying shapes. Required by the crew pack (no contract, no crew run). Read by `stack_detect.py`'s `_summarize_kitt_yml`.
+The project's declaration of its API contract: the machine-readable contract crew agents cite instead of hand-copying shapes, or the statement that the project has none. Required by the crew pack: a project file without this section cannot run the crew. Read by `stack_detect.py`'s `_summarize_kitt_yml`.
 
 | Field | Required | Type | Notes |
 |---|---|---|---|
-| `kind` | no | `openapi` \| `graphql` | Default `openapi`. Decides how agents address contract items: JSON Pointer into the OpenAPI document, or operation / type name in the GraphQL schema. |
-| `spec_url` | yes | string | URL or path to the contract. OpenAPI: `/v3/api-docs`, `https://api.example.com/v3/api-docs`, `specs/openapi.json`. GraphQL: the schema source, e.g. `amplify/data/resource.ts` (Amplify Gen 2) or `schema.graphql`. |
-| `pinned_generator_version` | yes | string | Format: `<tool> <semver>`. The tool that produces (backend) or consumes (frontend) the contract; used by the auditor for lockstep verification. OpenAPI: `openapi-generator-cli 7.21.0`, `springdoc-openapi 2.7.0`. GraphQL: `aws-amplify 6.20.0`, `graphql-codegen 5.0.0`. |
+| `kind` | no | `openapi` \| `graphql` \| `none` | Default `openapi`. `openapi` and `graphql` decide how agents address contract items: JSON Pointer into the OpenAPI document, or operation / type name in the GraphQL schema. `none` declares that the project exposes and consumes no machine-readable API (a static site, for instance). |
+| `spec_url` | `openapi`, `graphql`: yes. `none`: absent | string | URL or path to the contract. OpenAPI: `/v3/api-docs`, `https://api.example.com/v3/api-docs`, `specs/openapi.json`. GraphQL: the schema source, e.g. `amplify/data/resource.ts` (Amplify Gen 2) or `schema.graphql`. |
+| `pinned_generator_version` | `openapi`, `graphql`: yes. `none`: absent | string | Format: `<tool> <semver>`. The tool that produces (backend) or consumes (frontend) the contract; used by the auditor for lockstep verification. OpenAPI: `openapi-generator-cli 7.21.0`, `springdoc-openapi 2.7.0`. GraphQL: `aws-amplify 6.20.0`, `graphql-codegen 5.0.0`. |
+
+**`kind: none`.** The section holds that one field. With no contract there is nothing for the crew to reach, cite, or pin: the contract precondition, the coder's contract and pin checks, the auditor's live-contract fetch and lockstep verification, and the handoff-contract gate condition are not applicable, and the audit report records each as not applicable. For `openapi` and `graphql` every one of those checks applies, and an unreachable contract stops the run. The declaration holds only while the project has no API: a requirement that would introduce one (a form posting to a new endpoint the project owns, for instance) is flagged by the scout and stops the run until the operator rescopes it or moves the project to `openapi` or `graphql`.
 
 **Legacy alias.** Before GraphQL projects existed this section was named `openapi:` (same fields, no `kind`). The parser still reads `openapi:` as `api_contract` with `kind: openapi` and flags it (`legacy_section: openapi` in the summary); `api_contract` wins when both are present. New files use `api_contract`.
 

@@ -1183,6 +1183,12 @@ class TestApiContractSummary:
             "pinned_generator_version": "aws-amplify 6.20.0",
         }
 
+    def test_kind_none_stands_alone(self, workspace: Path):
+        summary = self._summary(
+            workspace, "project: {slug: x}\napi_contract:\n  kind: none\n"
+        )
+        assert summary["api_contract"] == {"kind": "none"}
+
     def test_kind_defaults_to_openapi(self, workspace: Path):
         summary = self._summary(
             workspace,
@@ -1389,6 +1395,19 @@ class TestInferMemberRole:
             {"target_path": "x", "framework": framework}
         ) == ("frontend", None)
 
+    @pytest.mark.parametrize("framework", ["turbo-jam", None])
+    def test_static_sites_are_frontend_whatever_their_test_runner(
+        self, framework: str | None
+    ):
+        assert kitt_yml._infer_member_role(
+            {
+                "target_path": "site",
+                "language": "html",
+                "framework": framework,
+                "test_runner": "playwright",
+            }
+        ) == ("frontend", None)
+
     def test_test_runner_without_framework_is_tests(self):
         assert kitt_yml._infer_member_role(
             {"target_path": "checks", "framework": None, "test_runner": "playwright"}
@@ -1571,3 +1590,97 @@ class TestApiContractDefaultsForEveryFramework:
         (workspace / "Cargo.toml").write_text('[package]\nname = "tool"\n', encoding="utf-8")
         proposed = propose_kitt_yml(detect_stack(str(workspace)), ".")
         assert "api_contract" not in yaml.safe_load(proposed)
+
+
+# ---------------------------------------------------------------------------
+# Static sites: Turbo JAM (``api_contract.kind: none``) and plain HTML
+# ---------------------------------------------------------------------------
+
+_REPO_ROOT = Path(__file__).resolve().parents[1]
+
+
+def _write_turbo_jam_site(workspace: Path, *, package_json: bool = False) -> None:
+    (workspace / "index.html").write_text(
+        '<!doctype html><html><head><script type="module" '
+        'src="vendor/turbo.es2017-esm.js"></script></head><body></body></html>\n',
+        encoding="utf-8",
+    )
+    vendor = workspace / "vendor"
+    vendor.mkdir()
+    (vendor / "turbo.es2017-esm.js").write_text("/*!\nTurbo 8.0.4\n */\n", encoding="utf-8")
+    if package_json:
+        (workspace / "package.json").write_text(
+            json.dumps({"name": "site", "devDependencies": {"@playwright/test": "^1.50.0"}}),
+            encoding="utf-8",
+        )
+
+
+class TestTurboJamProposal:
+    def test_api_contract_is_kind_none_with_its_note(self, workspace: Path):
+        _write_turbo_jam_site(workspace)
+        proposed = propose_kitt_yml(detect_stack(str(workspace)), ".")
+        parsed = yaml.safe_load(proposed)
+        assert parsed["api_contract"] == {"kind": "none"}
+        assert "A static site has no API contract" in proposed
+        assert "TODO: Set `spec_url`" not in proposed
+
+    def test_roots_and_build_file_without_package_json(self, workspace: Path):
+        _write_turbo_jam_site(workspace)
+        parsed = yaml.safe_load(propose_kitt_yml(detect_stack(str(workspace)), "."))
+        assert parsed["project"]["target_source_root"] == "."
+        assert parsed["project"]["test_root"] == "tests"
+        assert parsed["project"]["build_file"] == "index.html"
+
+    def test_build_file_is_package_json_when_present(self, workspace: Path):
+        _write_turbo_jam_site(workspace, package_json=True)
+        parsed = yaml.safe_load(propose_kitt_yml(detect_stack(str(workspace)), "."))
+        assert parsed["project"]["build_file"] == "package.json"
+        assert parsed["project"]["test_root"] == "tests"
+        assert parsed["api_contract"] == {"kind": "none"}
+
+    def test_member_role_is_frontend(self, workspace: Path):
+        site = workspace / "site"
+        site.mkdir()
+        _write_turbo_jam_site(site, package_json=True)
+        proposed = propose_kitt_yml(detect_stack(str(workspace)), ".")
+        parsed = yaml.safe_load(proposed)
+        assert parsed["workspace"]["projects"] == [
+            {"path": "site", "slug": "site", "role": "frontend"}
+        ]
+
+    def test_kind_none_round_trips_through_write_and_summary(self, workspace: Path):
+        _write_turbo_jam_site(workspace)
+        proposed = propose_kitt_yml(detect_stack(str(workspace)), ".")
+        assert write_kitt_yml(str(workspace), proposed).startswith("Wrote")
+        on_disk = yaml.safe_load((workspace / "kitt.yml").read_text(encoding="utf-8"))
+        assert on_disk["api_contract"] == {"kind": "none"}
+        inventory = json.loads(detect_stack(str(workspace)))["kitt_yml_inventory"]
+        assert inventory[0]["summary"]["api_contract"] == {"kind": "none"}
+
+    def test_spec_stubs_come_from_the_turbo_jam_templates(self, workspace: Path):
+        _write_turbo_jam_site(workspace)
+        result = kitt_yml.write_spec_stubs(
+            str(workspace), detect_stack(str(workspace)), "."
+        )
+        assert result.startswith("Wrote"), result
+        assert "stack: turbo-jam" in result
+        by_stack = _REPO_ROOT / "catalog" / "crew" / "templates" / "by-stack" / "turbo-jam"
+        for name in ("coder-spec.md", "tester-spec.md"):
+            assert (workspace / "specs" / name).read_text(encoding="utf-8") == (
+                (by_stack / name).read_text(encoding="utf-8")
+            )
+
+
+class TestPlainStaticSiteProposal:
+    def test_plain_site_gets_generic_specs_and_no_contract_block(self, workspace: Path):
+        (workspace / "index.html").write_text("<!doctype html><html></html>\n", encoding="utf-8")
+        detection = detect_stack(str(workspace))
+        proposed = propose_kitt_yml(detection, ".")
+        parsed = yaml.safe_load(proposed)
+        assert parsed["project"]["target_source_root"] == "."
+        assert parsed["project"]["test_root"] == "tests"
+        assert parsed["project"]["build_file"] == "index.html"
+        assert "api_contract" not in parsed
+        result = kitt_yml.write_spec_stubs(str(workspace), detection, ".")
+        assert result.startswith("Wrote")
+        assert "stack: generic" in result

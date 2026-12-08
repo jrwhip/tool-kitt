@@ -1,0 +1,20 @@
+{
+  "name": "Example Bakery",
+  "tagline": "Bread and pastries baked every morning.",
+  "description": "Example Bakery bakes bread and pastries every morning. See our hours, find us, or send a message.",
+  "phone": "(555) 010-0100",
+  "email": "hello@example.com",
+  "address": {
+    "street": "100 Example Street",
+    "city": "Springfield"
+  },
+  "hours": [
+    { "days": "Monday to Friday", "time": "7am to 5pm" },
+    { "days": "Saturday", "time": "8am to 2pm" },
+    { "days": "Sunday", "time": "Closed" }
+  ],
+  "about": [
+    "We opened in 2012 with one oven and a short menu.",
+    "Everything is still mixed, shaped and baked on site, starting at 4am."
+  ]
+}

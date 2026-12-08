@@ -1,0 +1,26 @@
+# Response headers for AWS Amplify Hosting. Amplify reads this file from the repo
+# root on each deploy. Keep the file only when the site needs headers.
+#
+# After the first deploy, confirm the headers arrive:
+#   curl -sI https://<branch>.<app-id>.amplifyapp.com/ | grep -i -E "x-content|referrer|x-frame"
+customHeaders:
+  - pattern: '**/*'
+    headers:
+      - key: X-Content-Type-Options
+        value: nosniff
+      - key: Referrer-Policy
+        value: strict-origin-when-cross-origin
+      - key: X-Frame-Options
+        value: SAMEORIGIN
+
+# Optional: long browser caching for CSS and JS. Safe ONLY on a site whose build
+# stamps a content hash into every ?v= query (tools/build.mjs does). On a no-build
+# site a forgotten ?v= bump would leave visitors on old files for the whole max-age.
+#  - pattern: '/css/*'
+#    headers:
+#      - key: Cache-Control
+#        value: public, max-age=31536000, immutable
+#  - pattern: '/js/*'
+#    headers:
+#      - key: Cache-Control
+#        value: public, max-age=31536000, immutable

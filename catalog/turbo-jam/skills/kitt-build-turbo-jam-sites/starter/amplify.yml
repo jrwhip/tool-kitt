@@ -1,0 +1,42 @@
+# Build settings for AWS Amplify Hosting. A file named amplify.yml at the repo
+# root overrides the build settings saved in the Amplify console.
+#
+# Two variants. Keep the one that matches the site and delete the other.
+
+# ---- Variant A: site WITHOUT the CMS. No build step: the repo's files are the site.
+# Only the files listed under artifacts.files are published, so tests, tools,
+# specs and package.json stay private. Add a line when the site gains a new
+# top-level folder or root file.
+# Not yet confirmed against a real Amplify build: confirm on first deploy that the
+# build passes with an empty command list and that only the listed files are served.
+version: 1
+frontend:
+  phases:
+    build:
+      commands: []
+  artifacts:
+    baseDirectory: /
+    files:
+      - '*.html'
+      - 'css/**/*'
+      - 'js/**/*'
+      - 'img/**/*'
+      - 'vendor/**/*'
+      - 'kit/**/*'
+      - 'robots.txt'
+      - 'sitemap.xml'
+      - 'favicon.ico'
+
+# ---- Variant B: site WITH the CMS. One dependency-free script writes the content
+# into the pages; dist/ is the site. No npm install is needed for the build.
+# To use it, delete Variant A above and uncomment the lines below.
+# version: 1
+# frontend:
+#   phases:
+#     build:
+#       commands:
+#         - node tools/build.mjs
+#   artifacts:
+#     baseDirectory: dist
+#     files:
+#       - '**/*'

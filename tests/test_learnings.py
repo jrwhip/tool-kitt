@@ -504,6 +504,15 @@ class TestSeedLearnings:
         # Seed marker preserved so the prefilter recognizes them.
         assert "seed: true" in content
 
+    def test_seeds_turbo_jam_stack(self, isolated_env):
+        workspace, _ = isolated_env
+        _mark_in_workspace(workspace)
+        result = learnings.seed_learnings(str(workspace), ["turbo-jam"])
+        assert result.startswith("Seeded"), result
+        content = (workspace / "LEARNINGS.md").read_text(encoding="utf-8")
+        assert "seed: true" in content
+        assert "turbo-jam" in content
+
     def test_spring_boot_is_no_longer_a_seed_stack(self, isolated_env):
         """Phase 1 removed the spring-boot seeds: a stack with no
         shipped pack does not get seeds. Seeding it alone now behaves

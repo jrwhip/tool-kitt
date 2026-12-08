@@ -1,0 +1,56 @@
+# yaml-language-server: $schema=https://unpkg.com/@sveltia/cms/schema/sveltia-cms.json
+#
+# Sveltia CMS configuration, served at /admin/.
+#
+# The CMS edits the JSON files in content/ and stores uploaded images in
+# img/uploads/. It never edits the HTML pages: tools/build.mjs writes the content
+# into the pages when the site is deployed.
+#
+# Keep three things in step, in one change: a field here, its key in the content
+# file, and the slot in a page that shows it. The build fails when a slot has no
+# key or a key has no slot.
+
+backend:
+  name: github # or gitlab
+  repo: OWNER/REPO # TODO: this site's repository
+  branch: main
+  # Site owners sign in through Sveltia CMS Additions, so they need no Git account.
+  # TODO: the developer's Worker URL. The first site uses the Worker's root URL;
+  # each further site uses the tenant URL the setup wizard shows (…/t/<site-id>).
+  auth_type: additions
+  base_url: https://sveltia-cms-additions.example.workers.dev
+
+# Uploaded images land in the repo at img/uploads/ and are served at /img/uploads/.
+media_folder: /img/uploads
+public_folder: /img/uploads
+
+singletons:
+  - name: site
+    label: Business details
+    file: content/site.json
+    fields:
+      - { name: name, label: Business name }
+      - { name: tagline, label: Headline on the home page }
+      - name: description
+        label: Short description
+        widget: text
+        hint: One or two sentences. Search engines show this under the site name.
+      - { name: phone, label: Phone number }
+      - { name: email, label: Email address }
+      - name: address
+        label: Address
+        widget: object
+        fields:
+          - { name: street, label: Street }
+          - { name: city, label: City }
+      - name: hours
+        label: Opening hours
+        label_singular: Row
+        widget: list
+        fields:
+          - { name: days, label: Days }
+          - { name: time, label: Hours }
+      - name: about
+        label: About page paragraphs
+        label_singular: Paragraph
+        widget: list
