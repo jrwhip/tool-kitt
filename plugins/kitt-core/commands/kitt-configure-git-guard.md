@@ -1,10 +1,10 @@
 ---
-description: Register the git-branch-guard PreToolUse hook in this project's .claude/settings.json
+description: Register the git-branch-guard hook (blocks git commit/push off allowed branches) in this project
 ---
 
-Register the KITT git-branch-guard PreToolUse hook in this project. Idempotent; safe to re-run.
+Register the KITT git-branch-guard hook in this project. Idempotent; safe to re-run.
 
-The hook intercepts every `Bash` tool call. If the command is `git commit` or `git push` and the current branch does not match the configured pattern (default: `feature/*`), it blocks the call with an error message that surfaces back to Claude. All other Bash commands pass through.
+The hook runs on `PreToolUse` and intercepts every `Bash` tool call. If the command is `git commit` or `git push` and the current branch does not match the configured pattern (default: `feature/*`), it denies the call with an error message that surfaces back to Claude. All other Bash commands pass through.
 
 **Preview without making changes:**
 
@@ -38,7 +38,7 @@ The hook intercepts every `Bash` tool call. If the command is `git commit` or `g
 | `feature/*` | allowed | allowed |
 | anything else | blocked | blocked |
 
-**Customizing the pattern:** the hook honors the `BRANCH_GUARD_PATTERN` environment variable. Set it in your shell profile or in the `env` block of the project's `.claude/settings.json` to allow additional branches. Examples: `feature/*`, `feature/*|fix/*`, `release/*`.
+**Customizing the pattern:** the hook honors the `BRANCH_GUARD_PATTERN` environment variable. Set it in your shell profile to allow additional branches. Examples: `feature/*`, `feature/*|fix/*`, `release/*`.
 
 **Idempotent.** Re-running is safe. Already-completed steps are skipped and reported as `ok`.
 

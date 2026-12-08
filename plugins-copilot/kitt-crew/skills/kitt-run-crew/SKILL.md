@@ -25,7 +25,7 @@ scout  ->  coder  ->  tester  ->  auditor
 
 A `project` `kitt.yml` must exist at the project root and parse cleanly (in workspace mode: at the home member's root; see `<workspace_mode>`). Schema and worked example ship with the crew pack: fetch via `kitt/get_pack_template` (`pack="crew"`, `name="kitt-yml-schema.md"`) and `name="kitt.example.yml"`. Coder and tester specs are instantiated from the pack templates (landed by `/kitt-init-project` or the stub-writer tools) and operator-approved before the first run; agents maintain them thereafter.
 
-Two opt-in project hooks exist: a per-turn prompt log to PROMPT_LOG.md (registration: not available on Copilot CLI yet; kitt hooks ship to Claude Code only) and a git branch guard that blocks commits off `feature/*` (registration: not available on Copilot CLI yet; kitt hooks ship to Claude Code only). Offer them once on a new project, record the operator's answer in the tracking doc, honor it thereafter.
+Two opt-in project hooks exist: a per-turn prompt log to PROMPT_LOG.md (registration: `/kitt-configure-prompt-log`) and a git branch guard that blocks commits off `feature/*` (registration: `/kitt-configure-git-guard`). Offer them once on a new project, record the operator's answer in the tracking doc, honor it thereafter.
 </project_setup>
 
 <workspace_mode>
@@ -184,6 +184,6 @@ Run the standard sequence against the frontend project with two differences: the
 - Config: schema `kitt-yml-schema.md` and worked example `kitt.example.yml`, both via `kitt/get_pack_template` (`pack="crew"`); the workspace-mode rule is under "Path conventions" in the schema
 - Agents: dispatched by name — `crew-scout`, `crew-designer` (conditional), `crew-coder`, `crew-tester`, `crew-auditor`, `crew-evaluator` (definitions ship with this plugin); the `model` for each dispatch comes from `kitt/resolve_crew_models`, configured under `crew:` in `kitt.yml`
 - Templates: enumerate via `kitt/list_pack_templates` (`pack="crew"`); fetch via `kitt/get_pack_template`
-- Scripts and hooks: `scripts/autorun.sh` in this plugin's root; prompt-log hook registration: not available on Copilot CLI yet; kitt hooks ship to Claude Code only; git-branch-guard hook registration: not available on Copilot CLI yet; kitt hooks ship to Claude Code only
+- Scripts and hooks: `scripts/autorun.sh` in this plugin's root; prompt-log hook registration: `/kitt-configure-prompt-log`; git-branch-guard hook registration: `/kitt-configure-git-guard`
 - Pack overview: the crew pack README (repo checkout only; not shipped in the plugin)
 </reference_index>

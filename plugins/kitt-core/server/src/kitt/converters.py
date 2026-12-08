@@ -23,10 +23,12 @@ import yaml
 from .conversion_manifest import (
     CLI_EXTRA_CONVERTIBLE_COMMANDS,
     EXPLICIT_INVOCATION_ONLY_COMMANDS,
+    NO_PATH_REWRITE_COMMANDS,
     SKILL_WRAPPER_COMMANDS,
     apply_path_replacements,
     get_tier,
 )
+from .roles import select_harness_blocks
 
 Resolve = Callable[[str], str]
 """Role-token resolver bound to one harness (see :mod:`kitt.roles`)."""
@@ -317,7 +319,8 @@ def to_copilot_skill(
     - ``argument-hint``: carried over when the command declares one
     - ``disable-model-invocation: true`` for explicit-invocation-only
       commands (see EXPLICIT_INVOCATION_ONLY_COMMANDS for the rule)
-    - body: ``$ARGUMENTS`` -> prose phrase; Copilot path replacements;
+    - body: ``{{harness:...}}`` blocks selected for copilot first, then
+      ``$ARGUMENTS`` -> prose phrase; Copilot path replacements;
       Skill-tool wrapper bodies rewritten to native ``/skill-name`` form
     - ``allowed-tools`` is intentionally dropped: the Claude values
       (``Skill(...)``, ``SlashCommand``) do not map to Copilot's tool
@@ -328,13 +331,19 @@ def to_copilot_skill(
     resolve = _copilot_resolver(resolve)
     parsed = parse_claude(content)
     frontmatter = parsed.frontmatter
-    body = parsed.body
+    # Harness blocks are selected before the path rewrite below, so a
+    # Claude-only block's literal `.claude/` paths are dropped rather than
+    # rewritten, and a Copilot-only block is never path-rewritten at all.
+    body = select_harness_blocks(parsed.body, "copilot", resource_name)
 
     if resource_name in SKILL_WRAPPER_COMMANDS:
         body = _skill_wrapper_body(resource_name, body)
         # Wrapper descriptions are overridden (the originals name
         # Claude Code and must not leak into Copilot skills).
         description = SKILL_WRAPPER_COMMANDS[resource_name]["description"]
+    elif resource_name in NO_PATH_REWRITE_COMMANDS:
+        body = body.replace("$ARGUMENTS", COPILOT_ARGUMENTS_PHRASE)
+        description = _derive_description(frontmatter, body, resource_name)
     else:
         body = body.replace("$ARGUMENTS", COPILOT_ARGUMENTS_PHRASE)
         body = apply_path_replacements(body, "copilot")

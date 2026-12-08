@@ -120,12 +120,17 @@
     "git-guard-registration": {
       "description": "Register the git-branch-guard hook in a project.",
       "primary": {
-        "kind": "docs",
-        "name": "not available on Copilot CLI yet; kitt hooks ship to Claude Code only",
-        "display": "not available on Copilot CLI yet; kitt hooks ship to Claude Code only"
+        "kind": "command",
+        "name": "kitt-configure-git-guard",
+        "display": "`/kitt-configure-git-guard`",
+        "artifact": "kitt-configure-git-guard",
+        "plugin": "kitt-core",
+        "marketplace": "kitt-marketplace",
+        "install": "copilot plugin install kitt-core@kitt-marketplace",
+        "invoke": "/kitt-configure-git-guard"
       },
       "fallbacks": [],
-      "chain": "Not available on Copilot CLI yet; kitt hooks ship to Claude Code only."
+      "chain": "Use `/kitt-configure-git-guard`."
     },
     "handoff": {
       "description": "Write or resume a grounded handoff between sessions.",
@@ -207,12 +212,17 @@
     "prompt-log-registration": {
       "description": "Register the per-turn prompt-log hook in a project.",
       "primary": {
-        "kind": "docs",
-        "name": "not available on Copilot CLI yet; kitt hooks ship to Claude Code only",
-        "display": "not available on Copilot CLI yet; kitt hooks ship to Claude Code only"
+        "kind": "command",
+        "name": "kitt-configure-prompt-log",
+        "display": "`/kitt-configure-prompt-log`",
+        "artifact": "kitt-configure-prompt-log",
+        "plugin": "kitt-core",
+        "marketplace": "kitt-marketplace",
+        "install": "copilot plugin install kitt-core@kitt-marketplace",
+        "invoke": "/kitt-configure-prompt-log"
       },
       "fallbacks": [],
-      "chain": "Not available on Copilot CLI yet; kitt hooks ship to Claude Code only."
+      "chain": "Use `/kitt-configure-prompt-log`."
     },
     "requirements-format": {
       "description": "Own the REQ document format and its acceptance-criteria bar.",

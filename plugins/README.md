@@ -17,7 +17,7 @@ skills call. Add the rest as needed.
 
 | Plugin | What it ships |
 |--------|---------------|
-| `kitt-core` | Foundation tools: project setup, kitt.yml and AGENTS.md, requirements, handoffs, skill capture, cross-harness authoring notes, Claude Code hooks, and the MCP server |
+| `kitt-core` | Foundation tools: project setup, kitt.yml and AGENTS.md, requirements, handoffs, skill capture, cross-harness authoring notes, hooks for Claude Code and Copilot CLI, and the MCP server |
 | `kitt-angular` | Angular development: component patterns, testing, code review |
 | `kitt-crew` | Universal four-role agent crew (scout, coder, tester, auditor): one REQ per run, API contract declared up front (OpenAPI, GraphQL, or none), spec-files-as-authority, coverage-gated. For any disciplined dev project (net-new, ongoing iteration, blocker fix, or frontend handoff). |
 | `kitt-python` | Python development: FastAPI, AI integrations (Bedrock, Vertex, Pinecone), testing, packaging |

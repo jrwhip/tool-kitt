@@ -25,37 +25,36 @@ COMMAND_TIERS: dict[str, list[str] | dict[str, str]] = {
     "tier1": [],
     "tier2": [],
     "tier3": {
-        # Claude-CLI-specific hook configurators: their whole purpose is
-        # to write hooks into `.claude/settings.json` for Claude Code.
-        # Converting them would either apply path replacements that
-        # corrupt the literal `.claude/settings.json` instructions or
-        # ship instructions for a hook mechanism the target CLI does not
-        # have. Expressed here explicitly rather than by omission.
+        # Hook configurators. Tier 3 for the generic (Gemini) conversion:
+        # their bodies are harness-specific registration instructions, and
+        # Gemini has no kitt hook support. They DO convert for Copilot CLI
+        # (see HOOK_CONFIGURE_COMMANDS below): each body carries
+        # `{{harness:...}}` blocks with the Claude Code and the Copilot
+        # instructions, and the configure scripts take `--harness copilot`.
         "kitt-configure-capture-skill-hook": (
-            "Claude Code-specific: registers a Stop hook in "
-            ".claude/settings.json; path replacement would corrupt the "
-            "literal .claude/ paths it must keep"
+            "hook configurator: registers into .claude/settings.json "
+            "(Claude Code) or .github/hooks/ (Copilot CLI); no Gemini hook "
+            "support"
         ),
         "kitt-configure-git-guard": (
-            "Claude Code-specific: registers a PreToolUse hook in "
-            ".claude/settings.json; path replacement would corrupt the "
-            "literal .claude/ paths it must keep"
+            "hook configurator: registers into .claude/settings.json "
+            "(Claude Code) or .github/hooks/ (Copilot CLI); no Gemini hook "
+            "support"
         ),
         "kitt-configure-prompt-log": (
-            "Claude Code-specific: registers a Stop hook in "
-            ".claude/settings.json; path replacement would corrupt the "
-            "literal .claude/ paths it must keep"
+            "hook configurator: registers into .claude/settings.json "
+            "(Claude Code) or .github/hooks/ (Copilot CLI); no Gemini hook "
+            "support"
         ),
         "kitt-configure-token-usage-hook": (
-            "Claude Code-specific: registers a Stop hook in "
-            ".claude/settings.json, and the hook it registers joins "
-            "Claude Code's per-turn usage objects to its tool_use/"
-            "tool_result transcript blocks; neither the wiring nor the "
-            "parser transfers to another CLI"
+            "hook configurator: registers into .claude/settings.json "
+            "(Claude Code) or .github/hooks/ (Copilot CLI); no Gemini hook "
+            "support"
         ),
     },
 }
-"""Every live command is a tier-3 hook configurator today. The generic
+"""Every live command is a tier-3 hook configurator today (convertible
+for Copilot via :data:`CLI_EXTRA_CONVERTIBLE_COMMANDS`). The generic
 tier-1/tier-2 commands (todos, planning, debugging, mental models,
 auditor dispatchers) and the Skill-tool wrapper aliases were retired on
 2026-12-08 (see catalog/artifacts.yaml); the tiers stay so a new
@@ -120,13 +119,32 @@ AGENT_TIERS: dict[str, list[str] | dict[str, str]] = {
 # so an alias command adds a second trigger surface and nothing else.
 SKILL_WRAPPER_COMMANDS: dict[str, dict[str, str]] = {}
 
+# Hook configurator commands. They ship to Copilot CLI as generated
+# skills. Their bodies select per-harness instructions with
+# ``{{harness:claude}}`` / ``{{harness:copilot}}`` blocks, so the generic
+# Copilot path rewrite is NOT applied to them: the Copilot block already
+# names Copilot's own paths, and a sentence that must say
+# ``.claude/settings.json`` (Copilot reads it too) would otherwise be
+# corrupted into ``.github/settings.json``.
+HOOK_CONFIGURE_COMMANDS: frozenset[str] = frozenset(
+    {
+        "kitt-configure-capture-skill-hook",
+        "kitt-configure-git-guard",
+        "kitt-configure-prompt-log",
+        "kitt-configure-token-usage-hook",
+    }
+)
+
+NO_PATH_REWRITE_COMMANDS: frozenset[str] = HOOK_CONFIGURE_COMMANDS
+"""Commands converted for Copilot without :func:`apply_path_replacements`."""
+
 # Tier-3 commands that ARE convertible for a specific CLI, with the
 # conversion handled by that CLI's converter (Copilot: skill-wrapper
 # rewrite in ``to_copilot_skill``). ``is_convertible(name, "command",
 # cli="copilot")`` consults this; the default (no ``cli``) preserves
 # the original Gemini behavior of skipping all tier 3.
 CLI_EXTRA_CONVERTIBLE_COMMANDS: dict[str, frozenset[str]] = {
-    "copilot": frozenset(SKILL_WRAPPER_COMMANDS),
+    "copilot": frozenset(SKILL_WRAPPER_COMMANDS) | HOOK_CONFIGURE_COMMANDS,
 }
 
 # Commands installed as generated Copilot skills that should NOT be
@@ -139,7 +157,12 @@ CLI_EXTRA_CONVERTIBLE_COMMANDS: dict[str, frozenset[str]] = {
 # prefix, so a rename cannot silently stop marking anything. The two
 # operator-only commands (a decision-framework lens and a frustration
 # reset) were retired on 2026-12-08.
-EXPLICIT_INVOCATION_ONLY_COMMANDS: frozenset[str] = frozenset(SKILL_WRAPPER_COMMANDS)
+EXPLICIT_INVOCATION_ONLY_COMMANDS: frozenset[str] = (
+    frozenset(SKILL_WRAPPER_COMMANDS) | HOOK_CONFIGURE_COMMANDS
+)
+"""The hook configurators are here because registering a hook is an
+operator decision (it changes what every later session does), never a
+topical match the model should act on by itself."""
 
 # Path replacements per CLI
 PATH_REPLACEMENTS: dict[str, list[tuple[str, str]]] = {

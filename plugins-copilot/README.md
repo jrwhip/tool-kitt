@@ -19,7 +19,7 @@ command ships as an Agent Skill of the same name.
 
 | Plugin | What it ships |
 |--------|---------------|
-| `kitt-core` | Foundation tools: project setup, kitt.yml and AGENTS.md, requirements, handoffs, skill capture, cross-harness authoring notes, Claude Code hooks, and the MCP server |
+| `kitt-core` | Foundation tools: project setup, kitt.yml and AGENTS.md, requirements, handoffs, skill capture, cross-harness authoring notes, hooks for Claude Code and Copilot CLI, and the MCP server |
 | `kitt-angular` | Angular development: component patterns, testing, code review |
 | `kitt-crew` | Universal four-role agent crew (scout, coder, tester, auditor): one REQ per run, API contract declared up front (OpenAPI, GraphQL, or none), spec-files-as-authority, coverage-gated. For any disciplined dev project (net-new, ongoing iteration, blocker fix, or frontend handoff). |
 | `kitt-python` | Python development: FastAPI, AI integrations (Bedrock, Vertex, Pinecone), testing, packaging |
@@ -30,12 +30,19 @@ command ships as an Agent Skill of the same name.
 `kitt-core` runs its MCP server through [uv](https://docs.astral.sh/uv/),
 exactly as the Claude Code plugin does.
 
+## Hooks
+
+`kitt-core` ships KITT's hooks (`hooks/`) for Copilot CLI too. They are
+inert until registered per project: run the `/kitt-configure-*` skills
+(`kitt-configure-git-guard`, `kitt-configure-prompt-log`,
+`kitt-configure-capture-skill-hook`, `kitt-configure-token-usage-hook`),
+which write `.github/hooks/kitt-<hook>.json`. Token usage is partial on
+Copilot (per-tool calls and result sizes only; Copilot's hook payloads
+carry no token counts). See `hooks/README.md` in `kitt-core`.
+
 ## Not shipped for Copilot
 
 These catalog components are Claude Code-specific (see the tier-3
 reasons in `conversion_manifest.py`):
 
-- `command:kitt-configure-capture-skill-hook`
-- `command:kitt-configure-git-guard`
-- `command:kitt-configure-prompt-log`
-- `command:kitt-configure-token-usage-hook`
+- (none)

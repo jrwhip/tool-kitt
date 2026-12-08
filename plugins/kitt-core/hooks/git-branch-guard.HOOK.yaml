@@ -1,9 +1,19 @@
 # Block commits/pushes from branches the guard disallows.
 #
-# Claude-only on purpose. A guard that fails OPEN is worse than no guard,
-# and Copilot's preToolUse decision schema has not been verified against a
-# live firing here, so no copilot target is declared. Declaring one would
-# advertise protection KITT cannot demonstrate.
+# One handler, two harnesses. The script detects the payload shape and
+# answers in the caller's decision format:
+#
+# - Claude Code: PreToolUse, matcher Bash, hookSpecificOutput.permissionDecision.
+# - Copilot CLI: preToolUse, top-level permissionDecision "deny" plus the
+#   required permissionDecisionReason (docs.github.com hooks reference and
+#   the "Rolling out Copilot CLI hooks" tutorial). Copilot's camelCase
+#   preToolUse has no documented matcher, so the script filters on
+#   toolName == "bash" itself. A command preToolUse hook that crashes or
+#   exits non-zero denies the call (fail closed); a timeout allows it.
+#
+# shells: [bash] -- the guard is a bash + jq script with no Windows
+# invocation, so no PowerShell command is registered. On native Windows
+# Copilot sessions the guard does not run (documented gap).
 name: git-branch-guard
 description: Deny git commit/push on branches the guard disallows (PreToolUse).
 handler: git-branch-guard.sh
@@ -11,3 +21,6 @@ targets:
   claude:
     event: PreToolUse
     matcher: Bash
+  copilot:
+    event: preToolUse
+    shells: [bash]

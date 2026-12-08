@@ -75,7 +75,7 @@ Porting checklist:
 4. If the hook reads the transcript, write a new parser and verify it on a real Copilot session before shipping. A counter that silently returns zero is worse than a documented gap.
 5. Copilot also runs hooks it finds in `.claude/settings.json`, and a Claude hook with an empty matcher runs for every matching event there. Check that a Claude-only hook stays harmless when Copilot runs it.
 
-In the kitt repo, declare a hook once in a `*.HOOK.yaml` manifest beside its handler (`targets:` per harness), and register it with `scripts/configure_hook.py`. Every kitt hook ships to Claude Code only today; a `copilot` target is added only after the port is verified live.
+In the kitt repo, declare a hook once in a `*.HOOK.yaml` manifest beside its handler (`targets:` per harness), and register it with `scripts/configure_hook.py --harness <claude|copilot>`. kitt's hooks use one handler per hook for both harnesses: the handler detects the payload shape with `hooks/kitt_hook_harness.py` (snake_case `tool_input` vs camelCase `toolName` + JSON-string `toolArgs`) and answers in that harness's output format. Copilot registrations go in `.github/hooks/kitt-<hook>.json`, never in a file the operator owns. The per-hook Copilot status (verified from docs, inferred, or partial) is in docs/copilot-hooks.md in a repo checkout; a hook with no feasible Copilot event keeps a documented gap instead of a target.
 </hooks>
 
 <commands>

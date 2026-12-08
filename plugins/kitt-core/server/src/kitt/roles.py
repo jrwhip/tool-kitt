@@ -130,6 +130,54 @@ role rather than skipped and caught later as a leftover."""
 
 _LEFTOVER_RE = re.compile(r"\{\{\s*role\s*:")
 
+HARNESS_BLOCK_RE = re.compile(
+    r"\{\{harness:(?P<harnesses>[a-z,]+)\}\}\n?(?P<body>.*?)\{\{/harness\}\}\n?",
+    re.DOTALL,
+)
+"""A harness-conditional block::
+
+    {{harness:claude}}
+    ...text only the Claude Code tree carries...
+    {{/harness}}
+
+``{{harness:claude,copilot}}`` names several. The block is kept (markers
+removed) when the harness being rendered is listed and dropped otherwise.
+Blocks do not nest. Used where a role token is not enough: an artifact
+that ships to both harnesses but whose *instructions* differ (the hook
+configurators register into different files with different commands)."""
+
+_HARNESS_LEFTOVER_RE = re.compile(r"\{\{\s*/?\s*harness\b")
+
+
+def select_harness_blocks(text: str, harness: str, source: str | None = None) -> str:
+    """Keep the ``{{harness:...}}`` blocks that name ``harness``, drop the rest.
+
+    Raises :class:`RoleRegistryError` on an unknown harness name or on
+    marker text left over afterwards (an unclosed or nested block).
+    """
+    if "{{" not in text or "harness" not in text:
+        return text
+    where = f"{source}: " if source else ""
+
+    def keep(match: re.Match[str]) -> str:
+        named = match.group("harnesses").split(",")
+        unknown = [h for h in named if h not in HARNESSES]
+        if unknown or not named:
+            raise RoleRegistryError(
+                f"{where}unknown harness {unknown!r} in {match.group(0)[:40]!r}"
+            )
+        return match.group("body") if harness in named else ""
+
+    selected = HARNESS_BLOCK_RE.sub(keep, text)
+    leftover = _HARNESS_LEFTOVER_RE.search(selected)
+    if leftover:
+        start = max(0, leftover.start() - 20)
+        raise RoleRegistryError(
+            f"{where}malformed harness block near "
+            f"{selected[start : leftover.end() + 40]!r}"
+        )
+    return selected
+
 
 class RoleRegistryError(Exception):
     """The registry is invalid, or a token cannot be resolved."""
@@ -643,11 +691,15 @@ class RoleRegistry:
     def resolve_text(self, text: str, harness: str, source: str | None = None) -> str:
         """Replace every role token in ``text`` with its ``harness`` form.
 
+        Harness-conditional blocks (``{{harness:<names>}}`` ...
+        ``{{/harness}}``, see :data:`HARNESS_BLOCK_RE`) are selected first.
+
         Raises :class:`RoleRegistryError` naming ``source`` for an unknown
         role or form, a kind mismatch, or leftover ``{{role`` text.
         """
         if "{{" not in text:
             return text
+        text = select_harness_blocks(text, harness, source)
 
         def substitute(match: re.Match[str]) -> str:
             role_id = match.group("role").strip()
@@ -895,11 +947,6 @@ def _check_against_catalog(registry: RoleRegistry, catalog_root: Path) -> None:
                         f"hook {name!r} ships to {harness} but {source.name} "
                         f"declares no {harness} target"
                     )
-            if "copilot" in artifact.ships:
-                raise RoleRegistryError(
-                    f"hook {name!r} ships to copilot, but the Copilot emitter "
-                    "has no hook support yet; keep ships: [claude] until it does"
-                )
             owned = [source.name, *( [handler] if handler else []), *artifact.extra_files]
             for file_name in owned:
                 key = (pack, file_name)
