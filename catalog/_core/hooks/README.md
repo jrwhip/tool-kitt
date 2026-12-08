@@ -8,25 +8,29 @@ server bundle for it to run inside via `uv run --project`. This directory
 is the machinery hooks are authored *for*. To author one: {{role:hook-authoring|chain}}
 The Copilot hook format and porting notes are in `kitt-cross-harness-authoring`.
 
-**Scope:** `[CLAUDE]` only. This is a known Copilot parity gap, and Copilot parity is a requirement, so the gap is open work rather than a decision: every hook is `ships: [claude]` in the kitt repo's artifact ledger, and the Copilot tree carries no `hooks/` directory. Copilot CLI has a real hook system (`.github/hooks/*.json` per project, `~/.copilot/hooks/` per user). A Copilot port of the capture-skill trigger existed here until P2 and can be restored from history as the starting point for closing the gap.
+**Scope:** `[CLAUDE]` and `[COPILOT]`. Every hook ships to both Claude Code and GitHub Copilot CLI. Each handler detects which harness called it from the payload shape (`kitt_hook_harness.py` in this directory: Claude's snake_case `tool_name`/`tool_input` versus Copilot's camelCase `toolName` plus a JSON-string `toolArgs`) and answers in that harness's output format. On Copilot the `kitt-configure-*` commands ship as skills of the same name and register into `.github/hooks/kitt-<hook>.json`. Two hooks are partial on Copilot: token-usage, because Copilot's hook payloads carry no token counts, and prompt-log, because Copilot's transcript format is undocumented. The per-hook status, the documented facts each port relies on, and their sources are in the Copilot hooks doc (docs/copilot-hooks.md in a repo checkout).
 
 Porting a Claude hook to another CLI is not a config change: the event name, config file, input field casing, output schema, and (for anything that reads the transcript) the transcript format all differ, and none of them are things another CLI's own comments should be trusted to describe accurately. Budget a port as a second program, not a rename.
 
 ## Available hooks
 
-| Hook | CLI | Event | Purpose |
+| Hook | Claude Code event | Copilot CLI event | Purpose |
 |---|---|---|---|
-| [`prompt-log-hook.py`](#prompt-log-hookpy) | Claude | Stop | Append a one-line per-turn summary to the project's `PROMPT_LOG.md` |
-| [`git-branch-guard.sh`](#git-branch-guardsh) | Claude | PreToolUse | Block `git commit` and `git push` when the current branch does not match an allowed pattern |
-| [`capture-skill-trigger-hook.py`](#capture-skill-trigger-hookpy) | Claude | Stop | Nudge the agent to consider running {{role:skill-capture}} once a session crosses a tool-call threshold |
-| [`token-usage-hook.py`](#token-usage-hookpy) | Claude | Stop | Recompute the session's per-tool token attribution into `~/.kitt/token-usage.json` (names, counts, token figures only) |
+| [`prompt-log-hook.py`](#prompt-log-hookpy) | Stop | agentStop (partial) | Append a one-line per-turn summary to the project's `PROMPT_LOG.md` |
+| [`git-branch-guard.sh`](#git-branch-guardsh) | PreToolUse | preToolUse (bash only) | Block `git commit` and `git push` when the current branch does not match an allowed pattern |
+| [`capture-skill-trigger-hook.py`](#capture-skill-trigger-hookpy) | Stop | postToolUse | Nudge the agent to consider running {{role:skill-capture}} once a session crosses a tool-call threshold |
+| [`token-usage-hook.py`](#token-usage-hookpy) | Stop | postToolUse (partial) | Record the session's per-tool token attribution into `~/.kitt/token-usage.json` (names, counts, token figures only) |
 
-Each ships a parameterized standalone configure command that idempotently registers the hook:
+Each ships a parameterized standalone configure command that idempotently registers the hook. On Copilot CLI the command is a skill of the same name. Its registration script takes `--harness copilot` and writes `.github/hooks/kitt-<hook>.json`, a file owned by kitt, so your own `.github/hooks/*.json` files are never rewritten:
 
-- `/kitt-configure-prompt-log` (markdown source: `commands/kitt-configure-prompt-log.md`, registration script: `scripts/configure_prompt_log.py`) → `.claude/settings.json`
-- `/kitt-configure-git-guard` (markdown source: `commands/kitt-configure-git-guard.md`, registration script: `scripts/configure_git_guard.py`) → `.claude/settings.json`
-- `/kitt-configure-capture-skill-hook` (markdown source: `commands/kitt-configure-capture-skill-hook.md`) → `.claude/settings.json`
-- `/kitt-configure-token-usage-hook` (markdown source: `commands/kitt-configure-token-usage-hook.md`) → `.claude/settings.json`
+- `/kitt-configure-prompt-log` (markdown source: `commands/kitt-configure-prompt-log.md`, registration script: `scripts/configure_prompt_log.py`) → `.claude/settings.json` | `.github/hooks/kitt-prompt-log.json`
+- `/kitt-configure-git-guard` (markdown source: `commands/kitt-configure-git-guard.md`, registration script: `scripts/configure_git_guard.py`) → `.claude/settings.json` | `.github/hooks/kitt-git-branch-guard.json`
+- `/kitt-configure-capture-skill-hook` (markdown source: `commands/kitt-configure-capture-skill-hook.md`) → `.claude/settings.json` | `.github/hooks/kitt-capture-skill-trigger.json`
+- `/kitt-configure-token-usage-hook` (markdown source: `commands/kitt-configure-token-usage-hook.md`) → `.claude/settings.json` | `.github/hooks/kitt-token-usage.json`
+
+`configure_hook.py` also takes `--scope user`, which writes `~/.claude/settings.json` or `~/.copilot/hooks/kitt-<hook>.json` (`$COPILOT_HOME` is honored).
+
+**Using both CLIs in one project:** Copilot CLI also runs the hooks it finds in `.claude/settings.json`. A hook registered for both harnesses therefore runs twice on Copilot. The handlers recognize both payloads, but register each hook for one harness per project unless the duplicate run is acceptable.
 
 The capture-skill and token-usage commands shell out to the **one** generic registration script, `scripts/configure_hook.py`, which reads the declarative manifest described below. `configure_prompt_log.py` and `configure_git_guard.py` remain bespoke because they do more than register a hook (rewriting `permissions` entries, seeding `PROMPT_LOG.md`); their wiring is still declared in a `HOOK.yaml` so the entry shape has a single definition.
 
@@ -42,11 +46,13 @@ targets:
   claude:
     event: Stop
     matcher: ""
+  copilot:
+    event: postToolUse
 ```
 
-`src/kitt/hook_manifest.py` renders each target into the exact entry its CLI expects (Claude's nested `{matcher, hooks: [{type, command}]}` in `.claude/settings.json`), the same author-once pattern `conversion_manifest.py` already applies to commands and agents. `scripts/configure_hook.py` imports it directly; the manual-fallback JSON below remains as a wire-it-up-by-hand option, not a workaround for a missing module.
+`src/kitt/hook_manifest.py` renders each target into the exact entry its CLI expects (Claude's nested `{matcher, hooks: [{type, command}]}` in `.claude/settings.json`, and Copilot's flat `{type, bash, powershell}` under `{"version": 1, "hooks": {...}}` in `.github/hooks/kitt-<hook>.json`). A Copilot target may declare `shells: [bash]` when its handler has no Windows invocation, as `git-branch-guard` does. This is the same author-once pattern `conversion_manifest.py` already applies to commands and agents. `scripts/configure_hook.py` imports it directly; the manual-fallback JSON below remains as a wire-it-up-by-hand option, not a workaround for a missing module.
 
-Registration is an **upsert by identity**: an existing entry is located by the handler *filename* appearing in its command string, not by exact command text. A hook whose absolute path changed (pipx reinstall, editable → wheel, moved catalog) is reconciled in place rather than appended next to its own stale twin, so re-running `--init` can never duplicate a registration.
+Registration is an **upsert by identity**: an existing entry is located by the handler *filename* appearing in its command string, not by exact command text. On Copilot the search covers every `*.json` file in the hooks directory, so a registration written under another file name is updated where it is. A hook whose absolute path changed (pipx reinstall, editable → wheel, moved catalog) is reconciled in place rather than appended next to its own stale twin, so re-running `--init` can never duplicate a registration.
 
 Use `python3 scripts/configure_hook.py --list` to see every declared hook and its targets.
 
@@ -65,7 +71,9 @@ Each entry looks like:
 > <one-line summary extracted from the assistant's response>
 ```
 
-The fields are: `YYYY-MM-DD | <8-char-session-id> | msg <message-index>`. The 8-character session ID is the leading prefix of the full Claude Code session ID. The message index is the position of the assistant turn in the JSONL transcript, suitable for a `jq` lookup.
+The fields are: `YYYY-MM-DD | <8-char-session-id> | msg <message-index>`. The 8-character session ID is the leading prefix of the full session ID. The message index is the position of the assistant turn in the JSONL transcript, suitable for a `jq` lookup.
+
+**On Copilot CLI** the hook runs on `agentStop` and reads the transcript at the payload's `transcriptPath`, typically `~/.copilot/session-state/<session-id>/events.jsonl`. It takes the last `user.message` and the last non-empty `assistant.message`. GitHub does not document that file's format, so if the shape does not match, the hook writes nothing.
 
 The summary is extracted by preferring lines that start with common action verbs (Added, Built, Created, Fixed, Moved, Ran, Updated, etc.). If no action line is found, it falls back to the first non-trivial line.
 
@@ -88,7 +96,7 @@ This is what differentiates the prompt-log from a plain summary: every line is a
 
 #### Install
 
-**Recommended: slash command.** Run `/kitt-configure-prompt-log` (markdown source: `commands/kitt-configure-prompt-log.md`). The command shells out to `scripts/configure_prompt_log.py`, which creates `PROMPT_LOG.md`, registers the Stop hook in `.claude/settings.json`, and is idempotent on re-run. Restart Claude Code afterward for the hook to fire.
+**Recommended: slash command.** Run `/kitt-configure-prompt-log` (markdown source: `commands/kitt-configure-prompt-log.md`). The command shells out to `scripts/configure_prompt_log.py`, which creates `PROMPT_LOG.md`, registers the Stop hook in `.claude/settings.json`, and is idempotent on re-run. Restart Claude Code afterward for the hook to fire. On Copilot CLI the skill runs `configure_prompt_log.py --harness copilot`, which registers `agentStop` in `.github/hooks/kitt-prompt-log.json`. Restart Copilot CLI afterward.
 
 **Manual fallback.** If you need to wire it up without the slash command, add to `.claude/settings.json` (or `~/.claude/settings.json` for global):
 
@@ -136,7 +144,7 @@ The log is append-only plaintext markdown. Review it with any markdown viewer, g
 
 Blocks `git commit` and `git push` when the current branch does not match an allowed pattern. The default pattern is `feature/*`, so commit and push are allowed only on branches whose names start with `feature/`. All other Bash commands pass through unaffected.
 
-The hook reads the `Bash` tool's intended command from the PreToolUse payload, parses it for `git commit` / `git push`, runs `git branch --show-current` (honoring `-C <dir>` if present), and returns a JSON decision document Claude Code uses to allow or block the call. A blocked call surfaces a clear reason back to the conversation:
+The hook reads the `Bash` tool's intended command from the PreToolUse payload, parses it for `git commit` / `git push`, runs `git branch --show-current` (honoring `-C <dir>` if present), and returns a JSON decision document the harness uses to allow or deny the call. On Claude Code that is `hookSpecificOutput.permissionDecision`. On Copilot CLI (`preToolUse`) it is a top-level `permissionDecision` with `permissionDecisionReason`, read from the `bash` tool's JSON-string `toolArgs`. On Copilot a crash denies the call and a timeout allows it. The guard registers no PowerShell command, so native Windows Copilot sessions do not run it. A blocked call surfaces a clear reason back to the conversation:
 
 ```
 git commit/push blocked: branch main does not match pattern feature/*
@@ -144,7 +152,7 @@ git commit/push blocked: branch main does not match pattern feature/*
 
 #### Install
 
-**Recommended: slash command.** Run `/kitt-configure-git-guard` (markdown source: `commands/kitt-configure-git-guard.md`). The command shells out to `scripts/configure_git_guard.py`, which makes the guard executable, strips conflicting `Bash(git commit *)` / `Bash(git push *)` entries from `permissions.allow` and `permissions.deny` (the hook supersedes them with branch-conditional logic), and registers the PreToolUse hook in `.claude/settings.json`. Idempotent on re-run. Restart Claude Code afterward for the hook to fire.
+**Recommended: slash command.** Run `/kitt-configure-git-guard` (markdown source: `commands/kitt-configure-git-guard.md`). The command shells out to `scripts/configure_git_guard.py`, which makes the guard executable, strips conflicting `Bash(git commit *)` / `Bash(git push *)` entries from `permissions.allow` and `permissions.deny` (the hook supersedes them with branch-conditional logic), and registers the PreToolUse hook in `.claude/settings.json`. Idempotent on re-run. Restart Claude Code afterward for the hook to fire. On Copilot CLI the skill runs `configure_git_guard.py --harness copilot`, which registers `preToolUse` in `.github/hooks/kitt-git-branch-guard.json`.
 
 **Manual fallback.** If you need to wire it up without the slash command, add to `.claude/settings.json`:
 
@@ -172,7 +180,7 @@ When wiring manually, also remove any `Bash(git commit *)` and `Bash(git push *)
 
 | Variable | Default | Purpose |
 |---|---|---|
-| `BRANCH_GUARD_PATTERN` | `feature/*` | Bash glob pattern. Branches matching this pattern are allowed; everything else is blocked. Examples: `feature/*`, `feature/*\|fix/*`, `release/*`, `*` (allow all, useful for temporary disable). |
+| `BRANCH_GUARD_PATTERN` | `feature/*` | Bash glob pattern. `\|` separates alternatives, and each one is matched separately. Branches matching any alternative are allowed; everything else is blocked. Examples: `feature/*`, `feature/*\|fix/*`, `release/*`, `*` (allow all, useful for temporary disable). |
 
 Set in your shell or in the project's `.claude/settings.json` `env` block.
 
@@ -188,9 +196,11 @@ The script uses `jq` to parse the hook payload. Install with `brew install jq` o
 
 Makes {{role:skill-capture}} fire automatically instead of depending on a trigger phrase or the agent happening to offer proactively. The hook itself does not decide what's worth capturing — that judgment stays in the skill, which is the only thing that can actually read the conversation and weigh it. What the hook adds is unconditional asking: once a session crosses a tool-call threshold since the last check (default 8), it injects a nudge for the agent to run the evaluation now, while the context is still fresh.
 
-The nudge is delivered via `hookSpecificOutput.additionalContext`, not `decision: "block"`. A block would force the agent to resolve the hook's objection before the turn can end, which would immediately re-fire on the next Stop if the agent declined (the same tool calls are still in the transcript). `additionalContext` surfaces the same information without needing to be resolved, so the agent can act on it, defer it, or ignore it without the hook fighting the conversation.
+On Claude Code the nudge is delivered via `hookSpecificOutput.additionalContext`, not `decision: "block"`. A block would force the agent to resolve the hook's objection before the turn can end, which would immediately re-fire on the next Stop if the agent declined (the same tool calls are still in the transcript). `additionalContext` surfaces the same information without needing to be resolved, so the agent can act on it, defer it, or ignore it without the hook fighting the conversation.
 
 State (how much of the transcript has already been counted toward the threshold) is tracked per session in `.claude/.capture-skill-hook-state.json` — add that path to `.gitignore`, it is ephemeral machine state, not durable content.
+
+**On Copilot CLI** the hook runs on `postToolUse`, not `agentStop`. Copilot's `agentStop` can only `block`, which forces another agent turn. `postToolUse` documents a top-level, non-blocking `additionalContext`. Each `postToolUse` call is one tool call, so the hook counts calls per session in `.github/.capture-skill-hook-state.json`. That file is deliberately outside `.github/hooks/`, because Copilot loads every JSON file there as hook config. The hook emits `{"additionalContext": ...}` when the count reaches the threshold, then resets the count. It reads no transcript. On Copilot it also finds the skill in `.github/skills/`, `~/.copilot/skills/`, any installed Copilot plugin, and its own `kitt-core` plugin.
 
 The hook is a silent no-op wherever no capture-skill is installed — checked at project-local and user-level `.claude/skills/`, under both the KITT-pack name (`kitt-capture-skill`) and the unprefixed `capture-skill` name a real install can carry (confirmed against a live machine still running an install old enough that the skill predates the `kitt-` rename — a name-only check would have made this hook a silent, permanent no-op there). Safe to register globally either way: it never spams a project that has neither name installed.
 
@@ -240,6 +250,8 @@ Skill-usage counting is no longer a kitt hook. Claude Code's built-in {{role:ski
 What the numbers mean (the handler's docstring is the authority): per-turn `usage` totals are exact; per-tool figures are an attribution — `calls` and `result_chars` are exact, `gen_output_tokens` splits a turn's output across the tools it called, `result_tokens_est` estimates injected context at chars/4. Turns without tool calls land in the `(assistant text)` bucket so per-tool numbers reconcile against the session total.
 
 It stores tool names, counts, and token figures only — never prompt text, tool inputs, file paths, or result bodies. Silent no-op on unparseable payloads, missing transcripts, or unwritable sidecars; safe to register globally.
+
+**Copilot CLI, `postToolUse` event (partial).** Copilot's hook payloads carry no token counts, and its transcript format is undocumented. So on Copilot the hook records only what `postToolUse` documents: `calls` (exact), `result_chars` (exact, from `toolResult.textResultForLlm`) and `result_tokens_est` (characters / 4). The session entry has `"harness": "copilot"` and `"totals": null`, which means unknown, not zero. `gen_output_tokens` stays 0. The report lists such sessions as "Sessions without token totals" instead of folding zeros into the exact totals.
 
 #### Reading the data
 

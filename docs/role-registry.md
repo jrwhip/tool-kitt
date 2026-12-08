@@ -68,8 +68,8 @@ leftover `{{role` text.
    terminal provider: a built-in (`builtin-command`, `builtin-agent`,
    `builtin-mode`), a kitt artifact that ships to that harness
    (`{kind, artifact}`), or `docs` text. If one harness has no
-   provider, use a `docs` provider that says so plainly; the two
-   hook-registration roles do this on Copilot. Never point a chain at
+   provider, use a `docs` provider that says so plainly;
+   `skill-usage-telemetry` does this on Copilot. Never point a chain at
    something that is missing from that harness's tree.
 2. Add the role id to the `roles:` list of every ledger entry the
    chains name. The loader requires the ledger's roles to match the
@@ -160,6 +160,8 @@ The overlap-map verdicts are applied. Primaries per harness:
 | `simplify` | `/simplify` | `code-simplifier`, a vendored Apache-2.0 copy that ships to Copilot only (`NOTICE.md`) |
 | `skill-usage-telemetry` | `/skill-doctor` | docs: no equivalent (the gap predates the flip) |
 | `codebase-instructions` | `/init` | docs: no verified built-in |
+| `prompt-log-registration` | `/kitt-configure-prompt-log` | `/kitt-configure-prompt-log` (command-skill; registers `agentStop` in `.github/hooks/kitt-prompt-log.json`) |
+| `git-guard-registration` | `/kitt-configure-git-guard` | `/kitt-configure-git-guard` (command-skill; registers `preToolUse` in `.github/hooks/kitt-git-branch-guard.json`) |
 | `meta-prompt-authoring`, `debugging` | docs: the base model | docs: the base model |
 | `angular-framework-reference` | docs: upstream `angular-developer` (`npx skills add https://github.com/angular/skills`) | the same |
 
@@ -210,8 +212,15 @@ out of them, and T5 keeps official provider names out of them.
   which is the Copilot primary and the Claude Code fallback.
 - **Generated README table.** No generated "Role providers" table
   exists in the Copilot README yet.
-- **Copilot hooks.** No kitt hook ships to Copilot. The loader rejects
-  `ships: [copilot]` on a hook until a Copilot hook emitter exists.
+- **Copilot hooks: documented gaps.** All four kitt hooks and their
+  `kitt-configure-*` commands ship to Copilot CLI (the commands as
+  skills; see docs/copilot-hooks.md). What remains a gap: token-usage
+  on Copilot records per-tool calls and result sizes only (Copilot's
+  hook payloads carry no token counts; session totals are stored as
+  unknown), prompt-log on Copilot parses an undocumented transcript
+  format, and git-branch-guard registers no PowerShell command (native
+  Windows Copilot sessions do not run it). None of the four has been
+  seen to fire on a live Copilot CLI session yet.
 - **Live Copilot checks.** Copilot plan mode, `/review`, and installing
   `claude-plugins-official` on Copilot are taken from documentation and
   have not been tried on a live Copilot CLI session.
