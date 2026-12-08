@@ -1,0 +1,384 @@
+# KITT artifact ledger: append-only.
+#
+# Every artifact kitt has ever shipped: its kind, pack, the harnesses it
+# ships to, and the roles it fills (must match the chains in roles.yaml that
+# name it). `kitt build-plugins` emits an artifact to a harness only when
+# `ships` names that harness, so this file is the authority for what each
+# tree carries. Today it reproduces the trees exactly: every skill, command
+# and agent ships to both harnesses except the Claude Code-specific
+# `kitt-configure-*` commands (tier 3 in conversion_manifest.py) and the
+# hooks, which Copilot does not get yet (a known parity gap).
+#
+# NEVER delete an entry. To stop shipping an artifact, remove the harness
+# from `ships` and add a `retired` record:
+#
+#   kitt-example:
+#     kind: skill
+#     pack: _core
+#     ships: [copilot]          # still ships where no replacement exists
+#     roles: [some-role]
+#     retired:
+#       harnesses: [claude]
+#       date: 2026-12-08
+#       replaced_by: "role some-role -> skill-creator@claude-plugins-official"
+#       reason: "official provider covers it"
+#
+# An entry retired everywhere has `ships: []` and must be gone from the
+# catalog. tests/test_roles.py (T6) holds the ledger append-only against
+# origin/main and checks that a retired artifact's roles still resolve.
+#
+# Hooks own their HOOK.yaml, its handler, and any `extra_files` in hooks/.
+
+schema: 1
+
+artifacts:
+
+  # -- _core -------------------------------------------------------
+  kitt-create-agent-instructions:
+    kind: skill
+    pack: _core
+    ships: [claude, copilot]
+    roles: [agent-instructions-bootstrap]
+  kitt-create-agent-skills:
+    kind: skill
+    pack: _core
+    ships: [claude, copilot]
+    roles: [skill-authoring]
+  kitt-create-hooks:
+    kind: skill
+    pack: _core
+    ships: [claude, copilot]
+    roles: [hook-authoring]
+  kitt-create-meta-prompts:
+    kind: skill
+    pack: _core
+    ships: [claude, copilot]
+    roles: [meta-prompt-authoring]
+  kitt-create-plans:
+    kind: skill
+    pack: _core
+    ships: [claude, copilot]
+    roles: [planning]
+  kitt-create-slash-commands:
+    kind: skill
+    pack: _core
+    ships: [claude, copilot]
+    roles: [command-authoring]
+  kitt-create-subagents:
+    kind: skill
+    pack: _core
+    ships: [claude, copilot]
+    roles: [subagent-authoring]
+  kitt-create-yml:
+    kind: skill
+    pack: _core
+    ships: [claude, copilot]
+    roles: [crew-setup]
+  kitt-debug-like-expert:
+    kind: skill
+    pack: _core
+    ships: [claude, copilot]
+    roles: [debugging]
+  kitt-doctor:
+    kind: skill
+    pack: _core
+    ships: [claude, copilot]
+    roles: []
+  kitt-draft-req:
+    kind: skill
+    pack: _core
+    ships: [claude, copilot]
+    roles: [requirements-format]
+  kitt-init-project:
+    kind: skill
+    pack: _core
+    ships: [claude, copilot]
+    roles: [project-setup]
+  kitt-wargame:
+    kind: skill
+    pack: _core
+    ships: [claude, copilot]
+    roles: []
+  kitt-whats-next:
+    kind: skill
+    pack: _core
+    ships: [claude, copilot]
+    roles: [handoff]
+  kitt-add-to-todos:
+    kind: command
+    pack: _core
+    ships: [claude, copilot]
+    roles: []
+  kitt-check-todos:
+    kind: command
+    pack: _core
+    ships: [claude, copilot]
+    roles: []
+  kitt-configure-capture-skill-hook:
+    kind: command
+    pack: _core
+    ships: [claude]
+    roles: []
+  kitt-configure-git-guard:
+    kind: command
+    pack: _core
+    ships: [claude]
+    roles: [git-guard-registration]
+  kitt-configure-prompt-log:
+    kind: command
+    pack: _core
+    ships: [claude]
+    roles: [prompt-log-registration]
+  kitt-configure-skill-usage-hook:
+    kind: command
+    pack: _core
+    ships: [claude]
+    roles: []
+  kitt-configure-token-usage-hook:
+    kind: command
+    pack: _core
+    ships: [claude]
+    roles: []
+  kitt-consider:
+    kind: command
+    pack: _core
+    ships: [claude, copilot]
+    roles: []
+  kitt-create-plan:
+    kind: command
+    pack: _core
+    ships: [claude, copilot]
+    roles: []
+  kitt-debug:
+    kind: command
+    pack: _core
+    ships: [claude, copilot]
+    roles: []
+  kitt-realign:
+    kind: command
+    pack: _core
+    ships: [claude, copilot]
+    roles: []
+  kitt-run-plan:
+    kind: command
+    pack: _core
+    ships: [claude, copilot]
+    roles: [plan-execution]
+  kitt-architect:
+    kind: agent
+    pack: _core
+    ships: [claude, copilot]
+    roles: [architecture]
+  kitt-code-auditor:
+    kind: agent
+    pack: _core
+    ships: [claude, copilot]
+    roles: [security-review]
+  kitt-code-reviewer:
+    kind: agent
+    pack: _core
+    ships: [claude, copilot]
+    roles: [code-review]
+  kitt-mentor:
+    kind: agent
+    pack: _core
+    ships: [claude, copilot]
+    roles: []
+  kitt-refactor:
+    kind: agent
+    pack: _core
+    ships: [claude, copilot]
+    roles: [simplify]
+  capture-skill-trigger:
+    kind: hook
+    pack: _core
+    ships: [claude]
+    roles: []
+  git-branch-guard:
+    kind: hook
+    pack: _core
+    ships: [claude]
+    roles: []
+  prompt-log:
+    kind: hook
+    pack: _core
+    ships: [claude]
+    roles: []
+  skill-usage:
+    kind: hook
+    pack: _core
+    ships: [claude]
+    roles: []
+  token-usage:
+    kind: hook
+    pack: _core
+    ships: [claude]
+    roles: []
+    extra_files: [token-usage-report.py]
+
+  # -- crew --------------------------------------------------------
+  kitt-run-crew:
+    kind: skill
+    pack: crew
+    ships: [claude, copilot]
+    roles: []
+  kitt-crew-auditor:
+    kind: agent
+    pack: crew
+    ships: [claude, copilot]
+    roles: []
+  kitt-crew-coder:
+    kind: agent
+    pack: crew
+    ships: [claude, copilot]
+    roles: []
+  kitt-crew-designer:
+    kind: agent
+    pack: crew
+    ships: [claude, copilot]
+    roles: []
+  kitt-crew-evaluator:
+    kind: agent
+    pack: crew
+    ships: [claude, copilot]
+    roles: []
+  kitt-crew-scout:
+    kind: agent
+    pack: crew
+    ships: [claude, copilot]
+    roles: []
+  kitt-crew-tester:
+    kind: agent
+    pack: crew
+    ships: [claude, copilot]
+    roles: []
+
+  # -- angular -----------------------------------------------------
+  kitt-angular-developer:
+    kind: skill
+    pack: angular
+    ships: [claude, copilot]
+    roles: [angular-framework-reference]
+  kitt-build-angular-apps:
+    kind: skill
+    pack: angular
+    ships: [claude, copilot]
+    roles: []
+  kitt-angular-architect:
+    kind: agent
+    pack: angular
+    ships: [claude, copilot]
+    roles: []
+  kitt-angular-perfectionist-reviewer:
+    kind: agent
+    pack: angular
+    ships: [claude, copilot]
+    roles: []
+
+  # -- python ------------------------------------------------------
+  build-python-services:
+    kind: skill
+    pack: python
+    ships: [claude, copilot]
+    roles: []
+  kitt-python-architect:
+    kind: agent
+    pack: python
+    ships: [claude, copilot]
+    roles: []
+  kitt-python-perfectionist-reviewer:
+    kind: agent
+    pack: python
+    ships: [claude, copilot]
+    roles: []
+
+  # -- turbo-jam ---------------------------------------------------
+  kitt-build-turbo-jam-sites:
+    kind: skill
+    pack: turbo-jam
+    ships: [claude, copilot]
+    roles: [turbo-jam-stack-reference]
+  kitt-turbo-jam-architect:
+    kind: agent
+    pack: turbo-jam
+    ships: [claude, copilot]
+    roles: []
+  kitt-turbo-jam-perfectionist-reviewer:
+    kind: agent
+    pack: turbo-jam
+    ships: [claude, copilot]
+    roles: []
+
+  # -- auditors ----------------------------------------------------
+  kitt-audit-skill:
+    kind: command
+    pack: auditors
+    ships: [claude, copilot]
+    roles: []
+  kitt-audit-slash-command:
+    kind: command
+    pack: auditors
+    ships: [claude, copilot]
+    roles: []
+  kitt-audit-subagent:
+    kind: command
+    pack: auditors
+    ships: [claude, copilot]
+    roles: []
+  kitt-heal-skill:
+    kind: command
+    pack: auditors
+    ships: [claude, copilot]
+    roles: []
+  kitt-skill-auditor:
+    kind: agent
+    pack: auditors
+    ships: [claude, copilot]
+    roles: [skill-audit]
+  kitt-slash-command-auditor:
+    kind: agent
+    pack: auditors
+    ships: [claude, copilot]
+    roles: [command-audit]
+  kitt-subagent-auditor:
+    kind: agent
+    pack: auditors
+    ships: [claude, copilot]
+    roles: [subagent-audit]
+
+  # -- meta-authoring ----------------------------------------------
+  kitt-capture-skill:
+    kind: skill
+    pack: meta-authoring
+    ships: [claude, copilot]
+    roles: [skill-capture]
+  kitt-capture:
+    kind: command
+    pack: meta-authoring
+    ships: [claude, copilot]
+    roles: []
+  kitt-create-agent-skill:
+    kind: command
+    pack: meta-authoring
+    ships: [claude, copilot]
+    roles: []
+  kitt-create-hook:
+    kind: command
+    pack: meta-authoring
+    ships: [claude, copilot]
+    roles: []
+  kitt-create-meta-prompt:
+    kind: command
+    pack: meta-authoring
+    ships: [claude, copilot]
+    roles: []
+  kitt-create-slash-command:
+    kind: command
+    pack: meta-authoring
+    ships: [claude, copilot]
+    roles: []
+  kitt-create-subagent:
+    kind: command
+    pack: meta-authoring
+    ships: [claude, copilot]
+    roles: []
