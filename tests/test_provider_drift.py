@@ -525,3 +525,34 @@ class TestRepoData:
 
     def test_acknowledge_needs_update(self, capsys):
         assert cli.main(["provider-drift", "--acknowledge-overlaps"]) == 64
+
+
+def test_report_lists_sources_and_fixer_note_on_drift():
+    from kitt.provider_drift import DRIFT, Finding, Report
+
+    report = Report(
+        [Finding(DRIFT, "skill `x` in `p@m` (role `skill-authoring`, claude primary): gone")],
+        sources={"marketplace m": "https://github.com/o/m"},
+    )
+    md = report.to_markdown()
+    assert "## For the fixer" in md
+    assert "role `skill-authoring`" in md
+    assert "## Sources" in md
+    assert "- marketplace m: https://github.com/o/m" in md
+
+
+def test_report_omits_fixer_note_when_clean():
+    from kitt.provider_drift import OK, Finding, Report
+
+    md = Report([Finding(OK, "fine")]).to_markdown()
+    assert "## For the fixer" not in md
+    assert "## Sources" not in md
+
+
+def test_workflow_labels_issues_for_the_fixer():
+    from pathlib import Path
+
+    wf = (Path(__file__).resolve().parents[1] / ".github/workflows/provider-drift.yml").read_text()
+    assert "gh label create kitt-drift" in wf
+    assert "--label kitt-drift" in wf
+    assert "--add-label kitt-drift" in wf

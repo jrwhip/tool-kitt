@@ -68,13 +68,18 @@ jobs:
             --color FBCA04 \
             --description "Weekly provider-drift check found something to review" \
             2>/dev/null || true
+          # kitt-drift feeds the daily fixer task, which opens a PR per issue.
+          gh label create kitt-drift \
+            --color D93F0B \
+            --description "Drift for the daily kitt fixer to pick up" \
+            2>/dev/null || true
           number="$(gh issue list --label provider-drift --state open \
             --json number --jq '.[0].number // empty')"
           if [ -n "$number" ]; then
             gh issue comment "$number" --body-file issue-body.md
-            gh issue edit "$number" --title "$title"
+            gh issue edit "$number" --title "$title" --add-label kitt-drift
           else
-            gh issue create --title "$title" --label provider-drift --body-file issue-body.md
+            gh issue create --title "$title" --label provider-drift --label kitt-drift --body-file issue-body.md
           fi
 
       # Drift means a role chain may point at something that no longer

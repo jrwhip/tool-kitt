@@ -146,11 +146,15 @@ class Sources:
     marketplace_errors: dict[str, str]
     builtins: dict[str, BuiltinDocs | None]
     builtin_errors: dict[str, str]
+    urls: dict[str, str] = field(default_factory=dict)
+    """Where each source was read from: marketplace or harness -> URL."""
 
 
 @dataclass
 class Report:
     findings: list[Finding]
+    sources: dict[str, str] = field(default_factory=dict)
+    """Source name -> URL it was read from, listed in the report."""
 
     def of(self, kind: str, *, acknowledged: bool | None = False) -> list[Finding]:
         return [
@@ -215,6 +219,25 @@ class Report:
             lines.extend(f"- {f.message}" for f in acked)
             lines.append("")
             lines.append("</details>")
+            lines.append("")
+        if self.of(DRIFT) or self.of(OVERLAP):
+            lines.append("## For the fixer")
+            lines.append("")
+            lines.append(
+                "Each finding names the affected role in `catalog/roles.yaml` "
+                "(`role ...`), the harness, and the old provider. Fix drift by "
+                "editing that role's provider chain (never delete ledger entries "
+                "in `catalog/artifacts.yaml`), then run `uv run kitt build-plugins "
+                "--out plugins --marketplace-root .` and `uv run pytest -q`. "
+                "Possible overlaps are decisions for the owner: propose them in "
+                "the PR, or record them with `uv run kitt provider-drift "
+                "--update-snapshot --acknowledge-overlaps`."
+            )
+            lines.append("")
+        if self.sources:
+            lines.append("## Sources")
+            lines.append("")
+            lines.extend(f"- {name}: {url}" for name, url in sorted(self.sources.items()))
             lines.append("")
         ok = self.of(OK)
         lines.append(f"<details><summary>Checked and present ({len(ok)})</summary>")
@@ -781,7 +804,7 @@ def build_report(
         findings.append(
             Finding(NEW, "no snapshot committed yet; run with --update-snapshot")
         )
-    return Report(findings)
+    return Report(findings, sources=dict(sources.urls))
 
 
 def marketplace_repos(registry: RoleRegistry) -> dict[str, str | None]:
@@ -851,6 +874,7 @@ def fetch_sources(registry: RoleRegistry) -> Sources:
                 "no `repo:` under `marketplaces:` in roles.yaml; cannot locate it"
             )
             continue
+        sources.urls[f"marketplace {name}"] = f"https://github.com/{repo}"
         try:
             sources.marketplaces[name] = fetch_marketplace_repo(repo)
         except (OSError, ValueError) as e:
@@ -861,7 +885,8 @@ def fetch_sources(registry: RoleRegistry) -> Sources:
         ("copilot", COPILOT_REFERENCE_URLS, parse_copilot_reference),
     ):
         try:
-            _url, text = fetch_first(urls)
+            url, text = fetch_first(urls)
+            sources.urls[f"{harness} built-in docs"] = url
             sources.builtins[harness] = parse(text)
         except (OSError, ValueError) as e:
             sources.builtins[harness] = None
