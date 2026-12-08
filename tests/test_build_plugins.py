@@ -40,6 +40,7 @@ from kitt.build_plugins import (
     SERVER_DEPENDENCIES,
     SERVER_ENTRY_POINT,
     SERVER_LOCK_NAME,
+    SERVER_REQUIRES_PYTHON,
     SOURCE_TOOL_PREFIX,
     BuildPluginsError,
     BuildResult,
@@ -669,6 +670,26 @@ class TestServerBundle:
         )
         assert list(SERVER_DEPENDENCIES) == declared
 
+    def test_pyproject_caps_python_at_the_declared_range(self, out_dir: Path):
+        """Without an upper bound, uv builds the venv on whatever Python is
+        the machine's default, and a CPython newer than the lock's wheels
+        fails the first launch outright."""
+        text = (out_dir / "kitt-core" / "server" / "pyproject.toml").read_text(
+            encoding="utf-8"
+        )
+        assert f'requires-python = "{SERVER_REQUIRES_PYTHON}"' in text
+        assert re.search(r"<\s*3\.\d+", SERVER_REQUIRES_PYTHON), (
+            "SERVER_REQUIRES_PYTHON must carry an upper bound"
+        )
+
+    def test_source_project_declares_the_same_python_range(self):
+        """The ``embeddings`` extra pulls in the same wheels-only
+        onnxruntime, so the source project is bound by the same range."""
+        text = (REPO_ROOT / "pyproject.toml").read_text(encoding="utf-8")
+        declared = re.search(r'^requires-python = "([^"]+)"', text, re.M)
+        assert declared, "could not find requires-python in pyproject.toml"
+        assert declared.group(1) == SERVER_REQUIRES_PYTHON
+
     def test_runtime_resources_are_bundled(self, out_dir: Path):
         resources = out_dir / "kitt-core" / "server" / "resources"
         assert (resources / "catalog.yaml").is_file()
@@ -890,6 +911,61 @@ class TestCommittedTreeIsCurrent:
             check=False,
         )
         assert result.returncode == 0, result.stderr
+
+
+    def test_committed_lock_has_wheels_for_every_python_in_range(self):
+        """The declared range must not run ahead of the lock.
+
+        A locked package that ships no sdist can only install from a
+        wheel, so every CPython minor inside ``SERVER_REQUIRES_PYTHON``
+        needs a compatible wheel for each such package whose resolution
+        markers select it on that minor. onnxruntime is the one that
+        sets the ceiling today.
+        """
+        tomllib = pytest.importorskip("tomllib")
+        from packaging.markers import Marker
+        from packaging.specifiers import SpecifierSet
+
+        lock_path = (
+            REPO_ROOT / "plugins" / server_plugin_name() / "server" / SERVER_LOCK_NAME
+        )
+        if not lock_path.is_file():
+            pytest.skip("this checkout does not host a committed plugins/ tree")
+        lock = tomllib.loads(lock_path.read_text(encoding="utf-8"))
+
+        spec = SpecifierSet(SERVER_REQUIRES_PYTHON)
+        minors = [m for m in range(30) if f"3.{m}.0" in spec]
+        assert minors, f"no CPython 3.x minor satisfies {SERVER_REQUIRES_PYTHON}"
+
+        def installs_on(wheel_url: str, minor: int) -> bool:
+            python_tag, abi_tag, _ = wheel_url.rsplit("/", 1)[1][:-4].split("-")[-3:]
+            for tag in python_tag.split("."):
+                if tag in {"py3", f"cp3{minor}"}:
+                    return True
+                if abi_tag == "abi3" and tag.startswith("cp3") and int(tag[3:]) <= minor:
+                    return True
+            return False
+
+        wheels_only = [
+            pkg
+            for pkg in lock["package"]
+            if "registry" in pkg.get("source", {}) and "sdist" not in pkg
+        ]
+        assert any(pkg["name"] == "onnxruntime" for pkg in wheels_only)
+
+        missing = []
+        for minor in minors:
+            env = {"python_version": f"3.{minor}", "python_full_version": f"3.{minor}.0"}
+            for pkg in wheels_only:
+                markers = pkg.get("resolution-markers")
+                if markers and not any(Marker(m).evaluate(env) for m in markers):
+                    continue
+                if not any(installs_on(w["url"], minor) for w in pkg["wheels"]):
+                    missing.append(f"{pkg['name']} {pkg['version']} on 3.{minor}")
+        assert not missing, (
+            f"{SERVER_REQUIRES_PYTHON} covers Pythons the lock cannot install: "
+            f"{missing}"
+        )
 
 
 # ---------------------------------------------------------------------------
