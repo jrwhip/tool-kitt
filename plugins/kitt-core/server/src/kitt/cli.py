@@ -159,6 +159,18 @@ def build_parser() -> argparse.ArgumentParser:
         help="Emit only the Claude Code tree.",
     )
 
+    drift_parser = subparsers.add_parser(
+        "provider-drift",
+        parents=[common],
+        help=(
+            "Check roles.yaml's official providers against the live "
+            "marketplaces and CLI docs (exit 0 clean, 1 drift, 2 info)"
+        ),
+    )
+    from .provider_drift import add_arguments as _drift_arguments
+
+    _drift_arguments(drift_parser)
+
     learnings_parser = subparsers.add_parser(
         "learnings",
         parents=[common],
@@ -331,6 +343,11 @@ def main(argv: list[str] | None = None) -> int:
 
     if args.subcommand == "learnings":
         return _run_learnings(args)
+
+    if args.subcommand == "provider-drift":
+        from .provider_drift import run as run_provider_drift
+
+        return run_provider_drift(args)
 
     # Run MCP server
     from .server import run_server
