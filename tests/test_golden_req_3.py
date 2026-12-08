@@ -19,7 +19,6 @@ import re
 from pathlib import Path
 
 import pytest
-import tomllib
 import yaml
 
 from kitt.tools._kitt_yml_kind import load_kitt_yml
@@ -122,6 +121,7 @@ class TestPhaseABlockerFixIsPlanted:
         assert '"quantity": 10' not in tests, "a bulk-tier test closes the planted gap"
 
     def test_branch_coverage_is_on_and_the_floor_is_85(self):
+        tomllib = pytest.importorskip("tomllib")  # stdlib from Python 3.11
         pyproject = tomllib.loads((BACKEND / "pyproject.toml").read_text(encoding="utf-8"))
 
         assert pyproject["tool"]["coverage"]["run"]["branch"] is True
@@ -177,6 +177,7 @@ class TestPinsAgree:
     """Generator pins in kitt.yml match what the lockfiles install."""
 
     def test_backend_fastapi_pin_matches_uv_lock(self):
+        tomllib = pytest.importorskip("tomllib")  # stdlib from Python 3.11
         data = yaml.safe_load((BACKEND / "kitt.yml").read_text(encoding="utf-8"))
         lock = tomllib.loads((BACKEND / "uv.lock").read_text(encoding="utf-8"))
         locked = {p["name"]: p["version"] for p in lock["package"]}

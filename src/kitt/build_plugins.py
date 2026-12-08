@@ -213,10 +213,35 @@ justify."""
 # Constants: the server bundle
 # ---------------------------------------------------------------------------
 
+# Where onnxruntime (fastembed's engine, wheels only) publishes a wheel
+# for the locked version. Everywhere else fastembed is left out and
+# learnings_search degrades to the deterministic prefilter instead of
+# the first launch failing to build the venv. The gaps: macOS Intel and
+# macOS 13 (Darwin 22) on CPython 3.14, where onnxruntime 1.24+ ships
+# macOS 14 arm64 wheels only, and Windows ARM64 on CPython 3.10, where
+# the last cp310 release (1.23.x) has no win_arm64 wheel. PEP 508 has
+# no ``not``, so the marker lists the supported cases.
+_FASTEMBED_MARKER = (
+    "(sys_platform != 'darwin' and sys_platform != 'win32')"
+    " or (sys_platform == 'darwin' and python_full_version < '3.14')"
+    " or (sys_platform == 'darwin' and platform_machine == 'arm64'"
+    " and platform_release >= '23')"
+    " or (sys_platform == 'win32' and platform_machine != 'ARM64')"
+    " or (sys_platform == 'win32' and python_full_version >= '3.11')"
+)
+
 SERVER_DEPENDENCIES: tuple[str, ...] = (
     "mcp[cli]>=1.0.0,<2",
     "pyyaml>=6.0",
-    "fastembed>=0.7",
+    f"fastembed>=0.7; {_FASTEMBED_MARKER}",
+    # onnxruntime 1.24 dropped macOS Intel and macOS 13 wheels, so macOS
+    # stays on 1.23.x wherever 1.23.x has a wheel (CPython <= 3.13).
+    "onnxruntime<1.24; sys_platform == 'darwin' and python_full_version < '3.14'",
+    # The complement, stated so uv forks the resolution per platform
+    # instead of settling every platform on the macOS pin.
+    "onnxruntime>=1.24.2; (sys_platform != 'darwin' and python_full_version >= '3.11')"
+    " or (sys_platform == 'darwin' and python_full_version >= '3.14'"
+    " and platform_machine == 'arm64' and platform_release >= '23')",
     "numpy>=1.24",
 )
 """Runtime dependencies, kept in lockstep with ``pyproject.toml`` by
@@ -780,6 +805,11 @@ pack scripts run there unchanged.
 The server ships a `uv.lock`, so first MCP launch installs exactly the
 pinned versions and takes a few seconds. Later launches reuse the
 resolved environment.
+
+Semantic search for learnings (fastembed) installs everywhere except
+Intel Macs and macOS 13 on Python 3.14, and Windows on Arm on Python 3.10,
+where onnxruntime ships no wheel; there `learnings_search` falls back to
+its deterministic prefilter.
 """
 
 

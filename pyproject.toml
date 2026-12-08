@@ -78,7 +78,12 @@ include = [
 # on first encode). Without this extra, learnings_search falls back
 # to the deterministic prefilter; the crew still works.
 embeddings = [
-    "fastembed>=0.7",
+    # Kept equal to kitt.build_plugins.SERVER_DEPENDENCIES (a test holds
+    # them in lockstep); the markers there say why fastembed and
+    # onnxruntime are platform-conditional.
+    "fastembed>=0.7; (sys_platform != 'darwin' and sys_platform != 'win32') or (sys_platform == 'darwin' and python_full_version < '3.14') or (sys_platform == 'darwin' and platform_machine == 'arm64' and platform_release >= '23') or (sys_platform == 'win32' and platform_machine != 'ARM64') or (sys_platform == 'win32' and python_full_version >= '3.11')",
+    "onnxruntime<1.24; sys_platform == 'darwin' and python_full_version < '3.14'",
+    "onnxruntime>=1.24.2; (sys_platform != 'darwin' and python_full_version >= '3.11') or (sys_platform == 'darwin' and python_full_version >= '3.14' and platform_machine == 'arm64' and platform_release >= '23')",
     "numpy>=1.24",
 ]
 # Optional Amazon Bedrock embedding provider (Titan Text Embeddings V2).

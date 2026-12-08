@@ -59,6 +59,11 @@ rights, and picks a Python the server supports (3.10 through 3.14),
 downloading one if none is installed. The server ships a `uv.lock`, so
 the first launch installs exactly the pinned versions.
 
+Semantic search for learnings (fastembed) installs everywhere except
+Intel Macs and macOS 13 on Python 3.14, and Windows on Arm on Python 3.10,
+where onnxruntime ships no wheel; there `learnings_search` falls back to
+its deterministic prefilter.
+
 - Windows: `powershell -c "irm https://astral.sh/uv/install.ps1 | iex"`,
   or `winget install astral-sh.uv`
 - macOS: `brew install uv`
