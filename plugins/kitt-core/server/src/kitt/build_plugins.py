@@ -280,12 +280,16 @@ fails if the range runs ahead of the committed lock."""
 BUNDLED_RESOURCES: tuple[tuple[str, ...], ...] = (
     ("crew", "templates"),
     ("crew", "data", "learnings-seed"),
+    ("angular", "review-rules"),
+    ("python", "review-rules"),
+    ("turbo-jam", "review-rules"),
 )
 """Catalog subtrees the surviving MCP tools read at run time, copied
 into ``<plugin>/server/resources/`` under the same relative layout the
 wheel build uses (``hatch_build.py``). ``get_pack_template`` /
 ``list_pack_templates`` / ``write_spec_stubs`` read the first;
-``seed_learnings`` reads the second. ``catalog.yaml`` rides along
+``seed_learnings`` reads the second; ``write_review_rules`` reads the
+stack packs' ``review-rules/``. ``catalog.yaml`` rides along
 separately (``get_help`` loads it)."""
 
 

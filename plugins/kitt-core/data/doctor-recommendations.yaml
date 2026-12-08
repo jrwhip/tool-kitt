@@ -15,21 +15,23 @@
 # and the recommendation is high-confidence. Silence is preferred over
 # wrong advice.
 
+#
+# List only packs that exist in catalog.yaml. React, Vue, Next and Spring
+# Boot have no KITT stack pack (the old `react` and `java` entries named
+# packs that were never published), so they get the crew alone; their
+# review rules come from the project's own REVIEW.md, not from kitt.
 framework_to_pack:
   angular:
     - crew
     - angular
   react:
     - crew
-    - react
   vue:
     - crew
   next:
     - crew
-    - react
   spring-boot:
     - crew
-    - java
   fastapi:
     - crew
     - python

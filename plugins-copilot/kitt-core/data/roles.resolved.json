@@ -229,6 +229,21 @@
       "fallbacks": [],
       "chain": "Use `kitt-draft-req`."
     },
+    "review-rules": {
+      "description": "Write each repository's stack review rules where automated code review reads them (REVIEW.md block, Copilot .github/instructions).",
+      "primary": {
+        "kind": "skill",
+        "name": "kitt-sync-review-rules",
+        "display": "`kitt-sync-review-rules`",
+        "artifact": "kitt-sync-review-rules",
+        "plugin": "kitt-core",
+        "marketplace": "kitt-marketplace",
+        "install": "copilot plugin install kitt-core@kitt-marketplace",
+        "invoke": "/kitt-sync-review-rules"
+      },
+      "fallbacks": [],
+      "chain": "Use `kitt-sync-review-rules`."
+    },
     "security-review": {
       "description": "Audit a change for security problems.",
       "primary": {

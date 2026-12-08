@@ -162,7 +162,7 @@ def _help_packs(workspace: Path | None = None) -> str:
 
 def _help_tools(workspace: Path | None = None) -> str:
     lines = [
-        "MCP TOOLS (22)",
+        "MCP TOOLS (23)",
         "",
         "LEARNINGS (5)",
         "",
@@ -190,6 +190,13 @@ def _help_tools(workspace: Path | None = None) -> str:
         "",
         "  detect_stack feeds propose_kitt_yml and write_kitt_yml; both",
         "  require its output as `detection_json`.",
+        "",
+        "REVIEW RULES (1)",
+        "",
+        "  write_review_rules      Land each stack pack's review rules in",
+        "                          REVIEW.md (a block kitt owns) and in",
+        "                          .github/instructions/ for Copilot, per",
+        "                          member repo of a workspace.",
         "",
         "SKILL QA (2)",
         "",
