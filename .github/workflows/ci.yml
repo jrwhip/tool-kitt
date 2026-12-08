@@ -20,7 +20,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        python-version: ["3.10", "3.11", "3.12"]
+        python-version: ["3.10", "3.11", "3.12", "3.13", "3.14"]
     steps:
       - uses: actions/checkout@v4
 
@@ -51,10 +51,13 @@ jobs:
       - name: Install
         run: uv sync --locked --extra dev
 
-      # Rebuilds plugins/ into a scratch dir and demands byte equality with
-      # the committed tree and marketplace.json, then checks the committed
-      # server lock. On failure, run
+      # Rebuilds plugins/ and plugins-copilot/ into scratch dirs and demands
+      # byte equality with the committed trees and both marketplace.json
+      # files, then checks the committed server lock. On failure, run
       # `uv run kitt build-plugins --out plugins --marketplace-root .`
       # and commit the result.
-      - name: Check committed plugins/ is current
-        run: uv run pytest -v tests/test_build_plugins.py::TestCommittedTreeIsCurrent
+      - name: Check committed plugins/ and plugins-copilot/ are current
+        run: >-
+          uv run pytest -v
+          tests/test_build_plugins.py::TestCommittedTreeIsCurrent
+          tests/test_build_plugins.py::TestCommittedCopilotTreeIsCurrent

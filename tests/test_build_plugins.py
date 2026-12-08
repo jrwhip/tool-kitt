@@ -914,13 +914,17 @@ class TestCommittedTreeIsCurrent:
 
 
     def test_committed_lock_has_wheels_for_every_python_in_range(self):
-        """The declared range must not run ahead of the lock.
+        """The declared range and dependency markers must not outrun the lock.
 
         A locked package that ships no sdist can only install from a
-        wheel, so every CPython minor inside ``SERVER_REQUIRES_PYTHON``
-        needs a compatible wheel for each such package whose resolution
-        markers select it on that minor. onnxruntime is the one that
-        sets the ceiling today.
+        wheel. For every CPython minor inside ``SERVER_REQUIRES_PYTHON``
+        and every platform below, walk the lock's dependency graph from
+        the server (following markers, versions, and extras exactly as
+        uv would) and require a compatible wheel for each wheels-only
+        package reached. onnxruntime sets the limits today: it dropped
+        macOS Intel and macOS 13 wheels at 1.24 and has no cp315 wheel,
+        which is what ``SERVER_DEPENDENCIES``' markers and the upper
+        Python bound route around.
         """
         tomllib = pytest.importorskip("tomllib")
         from packaging.markers import Marker
@@ -937,34 +941,105 @@ class TestCommittedTreeIsCurrent:
         minors = [m for m in range(30) if f"3.{m}.0" in spec]
         assert minors, f"no CPython 3.x minor satisfies {SERVER_REQUIRES_PYTHON}"
 
-        def installs_on(wheel_url: str, minor: int) -> bool:
-            python_tag, abi_tag, _ = wheel_url.rsplit("/", 1)[1][:-4].split("-")[-3:]
+        def manylinux_ok(tag: str, arch: str) -> bool:
+            legacy = {"manylinux1", "manylinux2010", "manylinux2014"}
+            if tag in {f"{name}_{arch}" for name in legacy}:
+                return True
+            m = re.fullmatch(rf"manylinux_(\d+)_(\d+)_{arch}", tag)
+            return bool(m) and (int(m[1]), int(m[2])) <= (2, 28)
+
+        def macos_ok(tag: str, arch: str, major: int) -> bool:
+            m = re.fullmatch(r"macosx_(\d+)_(\d+)_(\w+)", tag)
+            return bool(m) and int(m[1]) <= major and m[3] in {arch, "universal2"}
+
+        # name, marker environment, platform-tag check
+        platforms = [
+            ("linux x86_64", ("linux", "x86_64", "Linux", "6.8.0"),
+             lambda t: manylinux_ok(t, "x86_64")),
+            ("linux aarch64", ("linux", "aarch64", "Linux", "6.8.0"),
+             lambda t: manylinux_ok(t, "aarch64")),
+            ("windows amd64", ("win32", "AMD64", "Windows", "10"),
+             lambda t: t == "win_amd64"),
+            ("windows arm64", ("win32", "ARM64", "Windows", "10"),
+             lambda t: t == "win_arm64"),
+            ("macOS 13 arm64", ("darwin", "arm64", "Darwin", "22.6.0"),
+             lambda t: macos_ok(t, "arm64", 13)),
+            ("macOS 14 arm64", ("darwin", "arm64", "Darwin", "23.6.0"),
+             lambda t: macos_ok(t, "arm64", 14)),
+            ("macOS 13 x86_64", ("darwin", "x86_64", "Darwin", "22.6.0"),
+             lambda t: macos_ok(t, "x86_64", 13)),
+        ]
+
+        def installs(wheel_url: str, minor: int, platform_ok) -> bool:
+            python_tag, abi_tag, plat_tag = (
+                wheel_url.rsplit("/", 1)[1][:-4].split("-")[-3:]
+            )
+            if plat_tag != "any" and not any(
+                platform_ok(t) for t in plat_tag.split(".")
+            ):
+                return False
             for tag in python_tag.split("."):
-                if tag in {"py3", f"cp3{minor}"}:
+                if tag in {"py3", f"cp3{minor}"} and abi_tag in {"none", "abi3", f"cp3{minor}"}:
                     return True
-                if abi_tag == "abi3" and tag.startswith("cp3") and int(tag[3:]) <= minor:
+                if abi_tag == "abi3" and re.fullmatch(r"cp3\d+", tag) and int(tag[3:]) <= minor:
                     return True
             return False
 
-        wheels_only = [
-            pkg
-            for pkg in lock["package"]
-            if "registry" in pkg.get("source", {}) and "sdist" not in pkg
+        by_name: dict[str, list[dict]] = {}
+        for pkg in lock["package"]:
+            by_name.setdefault(pkg["name"], []).append(pkg)
+        roots = [
+            p for p in lock["package"]
+            if "editable" in p["source"] or "virtual" in p["source"]
         ]
-        assert any(pkg["name"] == "onnxruntime" for pkg in wheels_only)
+        assert len(roots) == 1, "expected the server as the lock's one local package"
+        assert any(
+            pkg["name"] == "onnxruntime" and "sdist" not in pkg for pkg in lock["package"]
+        )
 
         missing = []
         for minor in minors:
-            env = {"python_version": f"3.{minor}", "python_full_version": f"3.{minor}.0"}
-            for pkg in wheels_only:
-                markers = pkg.get("resolution-markers")
-                if markers and not any(Marker(m).evaluate(env) for m in markers):
-                    continue
-                if not any(installs_on(w["url"], minor) for w in pkg["wheels"]):
-                    missing.append(f"{pkg['name']} {pkg['version']} on 3.{minor}")
+            for name, (sys_platform, machine, system, release), platform_ok in platforms:
+                env = {
+                    "python_version": f"3.{minor}",
+                    "python_full_version": f"3.{minor}.0",
+                    "sys_platform": sys_platform,
+                    "platform_machine": machine,
+                    "platform_system": system,
+                    "platform_release": release,
+                    "os_name": "nt" if sys_platform == "win32" else "posix",
+                    "implementation_name": "cpython",
+                    "platform_python_implementation": "CPython",
+                }
+                seen: set[tuple[str, str]] = set()
+                queue = [(roots[0], ())]
+                while queue:
+                    pkg, extras = queue.pop()
+                    key = (pkg["name"], pkg["version"])
+                    edges = list(pkg.get("dependencies", []))
+                    for extra in extras:
+                        edges += pkg.get("optional-dependencies", {}).get(extra, [])
+                    if key in seen and not extras:
+                        continue
+                    seen.add(key)
+                    if (
+                        "registry" in pkg["source"]
+                        and "sdist" not in pkg
+                        and not any(installs(w["url"], minor, platform_ok) for w in pkg["wheels"])
+                    ):
+                        missing.append(f"{pkg['name']} {pkg['version']} on 3.{minor} {name}")
+                    for dep in edges:
+                        if "marker" in dep and not Marker(dep["marker"]).evaluate(env):
+                            continue
+                        candidates = [
+                            p for p in by_name[dep["name"]]
+                            if "version" not in dep or p["version"] == dep["version"]
+                        ]
+                        assert len(candidates) == 1, f"ambiguous lock edge {dep}"
+                        queue.append((candidates[0], tuple(dep.get("extra", ()))))
         assert not missing, (
-            f"{SERVER_REQUIRES_PYTHON} covers Pythons the lock cannot install: "
-            f"{missing}"
+            f"{SERVER_REQUIRES_PYTHON} and the dependency markers cover "
+            f"environments the lock cannot install: {missing}"
         )
 
 

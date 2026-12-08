@@ -1672,7 +1672,8 @@ class TestTurboJamProposal:
 
 
 class TestPlainStaticSiteProposal:
-    def test_plain_site_gets_generic_specs_and_no_contract_block(self, workspace: Path):
+    def test_plain_site_gets_generic_specs_and_a_kind_none_contract(self, workspace: Path):
+        """A plain site has no API either; without the block the crew stops at setup."""
         (workspace / "index.html").write_text("<!doctype html><html></html>\n", encoding="utf-8")
         detection = detect_stack(str(workspace))
         proposed = propose_kitt_yml(detection, ".")
@@ -1680,7 +1681,8 @@ class TestPlainStaticSiteProposal:
         assert parsed["project"]["target_source_root"] == "."
         assert parsed["project"]["test_root"] == "tests"
         assert parsed["project"]["build_file"] == "index.html"
-        assert "api_contract" not in parsed
+        assert parsed["api_contract"] == {"kind": "none"}
+        assert "A static site has no API contract" in proposed
         result = kitt_yml.write_spec_stubs(str(workspace), detection, ".")
         assert result.startswith("Wrote")
         assert "stack: generic" in result
