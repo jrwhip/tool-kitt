@@ -47,6 +47,7 @@ EXPECTED_TOOLS = [
     "validate_scout_contract",
     "write_handoff_contract_stub",
     "write_kitt_yml",
+    "write_review_rules",
     "write_spec_stubs",
     "write_tracking_doc_stub",
 ]

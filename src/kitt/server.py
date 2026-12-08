@@ -29,6 +29,7 @@ from .tools import (
     learnings,
     osv_check,
     pack_templates,
+    review_rules,
     routing_eval,
     skill_guard,
     stack_detect,
@@ -255,6 +256,7 @@ def create_app(
     crew_contracts.register(mcp)
     crew_models.register(mcp)
     pack_templates.register(mcp)
+    review_rules.register(mcp)
 
     return mcp
 
