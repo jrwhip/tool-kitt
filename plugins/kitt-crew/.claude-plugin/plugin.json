@@ -10,5 +10,11 @@
     "crew",
     "workflow",
     "audit"
-  ]
+  ],
+  "metadata": {
+    "kitt": {
+      "provides": [],
+      "consumes": []
+    }
+  }
 }

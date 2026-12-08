@@ -5,5 +5,31 @@
   "author": {
     "name": "Jared Whipple"
   },
-  "license": "MIT"
+  "license": "MIT",
+  "metadata": {
+    "kitt": {
+      "provides": [
+        "agent-instructions-bootstrap",
+        "architecture",
+        "code-review",
+        "command-authoring",
+        "crew-setup",
+        "debugging",
+        "git-guard-registration",
+        "handoff",
+        "hook-authoring",
+        "meta-prompt-authoring",
+        "plan-execution",
+        "planning",
+        "project-setup",
+        "prompt-log-registration",
+        "requirements-format",
+        "security-review",
+        "simplify",
+        "skill-authoring",
+        "subagent-authoring"
+      ],
+      "consumes": []
+    }
+  }
 }

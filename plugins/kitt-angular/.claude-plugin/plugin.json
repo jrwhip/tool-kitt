@@ -10,5 +10,13 @@
     "frontend",
     "typescript",
     "angular"
-  ]
+  ],
+  "metadata": {
+    "kitt": {
+      "provides": [
+        "angular-framework-reference"
+      ],
+      "consumes": []
+    }
+  }
 }

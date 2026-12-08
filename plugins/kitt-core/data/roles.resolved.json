@@ -1,0 +1,376 @@
+{
+  "schema": 1,
+  "harness": "claude",
+  "generator": "kitt build-plugins",
+  "warning": "Generated from catalog/roles.yaml and catalog/artifacts.yaml. Do not edit.",
+  "roles": {
+    "agent-instructions-bootstrap": {
+      "description": "Scaffold AGENTS.md and the per-CLI pointer files.",
+      "primary": {
+        "kind": "skill",
+        "name": "kitt-create-agent-instructions",
+        "display": "`kitt-create-agent-instructions`",
+        "artifact": "kitt-create-agent-instructions",
+        "plugin": "kitt-core",
+        "marketplace": "kitt-marketplace",
+        "install": "/plugin install kitt-core@kitt-marketplace",
+        "invoke": "/kitt-create-agent-instructions"
+      },
+      "fallbacks": [],
+      "chain": "Use `kitt-create-agent-instructions`."
+    },
+    "angular-framework-reference": {
+      "description": "Angular framework reference (signals, forms, DI, routing, SSR, testing).",
+      "primary": {
+        "kind": "skill",
+        "name": "kitt-angular-developer",
+        "display": "`kitt-angular-developer`",
+        "artifact": "kitt-angular-developer",
+        "plugin": "kitt-angular",
+        "marketplace": "kitt-marketplace",
+        "install": "/plugin install kitt-angular@kitt-marketplace",
+        "invoke": "/kitt-angular-developer"
+      },
+      "fallbacks": [],
+      "chain": "Use `kitt-angular-developer`."
+    },
+    "architecture": {
+      "description": "Advise on system design before code is written.",
+      "primary": {
+        "kind": "agent",
+        "name": "Architect",
+        "display": "`Architect`",
+        "artifact": "kitt-architect",
+        "plugin": "kitt-core",
+        "marketplace": "kitt-marketplace",
+        "install": "/plugin install kitt-core@kitt-marketplace"
+      },
+      "fallbacks": [],
+      "chain": "Use `Architect`."
+    },
+    "code-review": {
+      "description": "Review a change for bugs before it lands.",
+      "primary": {
+        "kind": "agent",
+        "name": "Code Reviewer",
+        "display": "`Code Reviewer`",
+        "artifact": "kitt-code-reviewer",
+        "plugin": "kitt-core",
+        "marketplace": "kitt-marketplace",
+        "install": "/plugin install kitt-core@kitt-marketplace"
+      },
+      "fallbacks": [],
+      "chain": "Use `Code Reviewer`."
+    },
+    "command-audit": {
+      "description": "Audit a slash-command file.",
+      "primary": {
+        "kind": "agent",
+        "name": "slash-command-auditor",
+        "display": "`slash-command-auditor`",
+        "artifact": "kitt-slash-command-auditor",
+        "plugin": "kitt-auditors",
+        "marketplace": "kitt-marketplace",
+        "install": "/plugin install kitt-auditors@kitt-marketplace"
+      },
+      "fallbacks": [],
+      "chain": "Use `slash-command-auditor`."
+    },
+    "command-authoring": {
+      "description": "Author slash commands (Claude Code) and command-skills (Copilot CLI).",
+      "primary": {
+        "kind": "skill",
+        "name": "kitt-create-slash-commands",
+        "display": "`kitt-create-slash-commands`",
+        "artifact": "kitt-create-slash-commands",
+        "plugin": "kitt-core",
+        "marketplace": "kitt-marketplace",
+        "install": "/plugin install kitt-core@kitt-marketplace",
+        "invoke": "/kitt-create-slash-commands"
+      },
+      "fallbacks": [],
+      "chain": "Use `kitt-create-slash-commands`."
+    },
+    "crew-setup": {
+      "description": "Scaffold the kitt.yml the crew reads.",
+      "primary": {
+        "kind": "skill",
+        "name": "kitt-create-yml",
+        "display": "`kitt-create-yml`",
+        "artifact": "kitt-create-yml",
+        "plugin": "kitt-core",
+        "marketplace": "kitt-marketplace",
+        "install": "/plugin install kitt-core@kitt-marketplace",
+        "invoke": "/kitt-create-yml"
+      },
+      "fallbacks": [],
+      "chain": "Use `kitt-create-yml`."
+    },
+    "debugging": {
+      "description": "Hypothesis-driven debugging with evidence and verification.",
+      "primary": {
+        "kind": "skill",
+        "name": "kitt-debug-like-expert",
+        "display": "`kitt-debug-like-expert`",
+        "artifact": "kitt-debug-like-expert",
+        "plugin": "kitt-core",
+        "marketplace": "kitt-marketplace",
+        "install": "/plugin install kitt-core@kitt-marketplace",
+        "invoke": "/kitt-debug-like-expert"
+      },
+      "fallbacks": [],
+      "chain": "Use `kitt-debug-like-expert`."
+    },
+    "git-guard-registration": {
+      "description": "Register the git-branch-guard hook in a project.",
+      "primary": {
+        "kind": "command",
+        "name": "kitt-configure-git-guard",
+        "display": "`/kitt-configure-git-guard`",
+        "artifact": "kitt-configure-git-guard",
+        "plugin": "kitt-core",
+        "marketplace": "kitt-marketplace",
+        "install": "/plugin install kitt-core@kitt-marketplace",
+        "invoke": "/kitt-configure-git-guard"
+      },
+      "fallbacks": [],
+      "chain": "Use `/kitt-configure-git-guard`."
+    },
+    "handoff": {
+      "description": "Write or resume a grounded handoff between sessions.",
+      "primary": {
+        "kind": "skill",
+        "name": "kitt-whats-next",
+        "display": "`kitt-whats-next`",
+        "artifact": "kitt-whats-next",
+        "plugin": "kitt-core",
+        "marketplace": "kitt-marketplace",
+        "install": "/plugin install kitt-core@kitt-marketplace",
+        "invoke": "/kitt-whats-next"
+      },
+      "fallbacks": [],
+      "chain": "Use `kitt-whats-next`."
+    },
+    "hook-authoring": {
+      "description": "Design, configure and debug lifecycle hooks.",
+      "primary": {
+        "kind": "skill",
+        "name": "kitt-create-hooks",
+        "display": "`kitt-create-hooks`",
+        "artifact": "kitt-create-hooks",
+        "plugin": "kitt-core",
+        "marketplace": "kitt-marketplace",
+        "install": "/plugin install kitt-core@kitt-marketplace",
+        "invoke": "/kitt-create-hooks"
+      },
+      "fallbacks": [],
+      "chain": "Use `kitt-create-hooks`."
+    },
+    "meta-prompt-authoring": {
+      "description": "Write prompts for agent-to-agent pipelines (research, plan, implement).",
+      "primary": {
+        "kind": "skill",
+        "name": "kitt-create-meta-prompts",
+        "display": "`kitt-create-meta-prompts`",
+        "artifact": "kitt-create-meta-prompts",
+        "plugin": "kitt-core",
+        "marketplace": "kitt-marketplace",
+        "install": "/plugin install kitt-core@kitt-marketplace",
+        "invoke": "/kitt-create-meta-prompts"
+      },
+      "fallbacks": [],
+      "chain": "Use `kitt-create-meta-prompts`."
+    },
+    "plan-execution": {
+      "description": "Execute a PLAN.md written by the planning role.",
+      "primary": {
+        "kind": "command",
+        "name": "kitt-run-plan",
+        "display": "`/kitt-run-plan`",
+        "artifact": "kitt-run-plan",
+        "plugin": "kitt-core",
+        "marketplace": "kitt-marketplace",
+        "install": "/plugin install kitt-core@kitt-marketplace",
+        "invoke": "/kitt-run-plan"
+      },
+      "fallbacks": [],
+      "chain": "Use `/kitt-run-plan`."
+    },
+    "planning": {
+      "description": "Write a hierarchical project plan (brief, roadmap, phase plans).",
+      "primary": {
+        "kind": "skill",
+        "name": "kitt-create-plans",
+        "display": "`kitt-create-plans`",
+        "artifact": "kitt-create-plans",
+        "plugin": "kitt-core",
+        "marketplace": "kitt-marketplace",
+        "install": "/plugin install kitt-core@kitt-marketplace",
+        "invoke": "/kitt-create-plans"
+      },
+      "fallbacks": [],
+      "chain": "Use `kitt-create-plans`."
+    },
+    "project-setup": {
+      "description": "Take a project from no KITT setup to AI-ready in one session.",
+      "primary": {
+        "kind": "skill",
+        "name": "kitt-init-project",
+        "display": "`kitt-init-project`",
+        "artifact": "kitt-init-project",
+        "plugin": "kitt-core",
+        "marketplace": "kitt-marketplace",
+        "install": "/plugin install kitt-core@kitt-marketplace",
+        "invoke": "/kitt-init-project"
+      },
+      "fallbacks": [],
+      "chain": "Use `kitt-init-project`."
+    },
+    "prompt-log-registration": {
+      "description": "Register the per-turn prompt-log hook in a project.",
+      "primary": {
+        "kind": "command",
+        "name": "kitt-configure-prompt-log",
+        "display": "`/kitt-configure-prompt-log`",
+        "artifact": "kitt-configure-prompt-log",
+        "plugin": "kitt-core",
+        "marketplace": "kitt-marketplace",
+        "install": "/plugin install kitt-core@kitt-marketplace",
+        "invoke": "/kitt-configure-prompt-log"
+      },
+      "fallbacks": [],
+      "chain": "Use `/kitt-configure-prompt-log`."
+    },
+    "requirements-format": {
+      "description": "Own the REQ document format and its acceptance-criteria bar.",
+      "primary": {
+        "kind": "skill",
+        "name": "kitt-draft-req",
+        "display": "`kitt-draft-req`",
+        "artifact": "kitt-draft-req",
+        "plugin": "kitt-core",
+        "marketplace": "kitt-marketplace",
+        "install": "/plugin install kitt-core@kitt-marketplace",
+        "invoke": "/kitt-draft-req"
+      },
+      "fallbacks": [],
+      "chain": "Use `kitt-draft-req`."
+    },
+    "security-review": {
+      "description": "Audit code for security and quality problems.",
+      "primary": {
+        "kind": "agent",
+        "name": "Code Auditor",
+        "display": "`Code Auditor`",
+        "artifact": "kitt-code-auditor",
+        "plugin": "kitt-core",
+        "marketplace": "kitt-marketplace",
+        "install": "/plugin install kitt-core@kitt-marketplace"
+      },
+      "fallbacks": [],
+      "chain": "Use `Code Auditor`."
+    },
+    "simplify": {
+      "description": "Clean up code without changing behaviour.",
+      "primary": {
+        "kind": "agent",
+        "name": "Refactor Agent",
+        "display": "`Refactor Agent`",
+        "artifact": "kitt-refactor",
+        "plugin": "kitt-core",
+        "marketplace": "kitt-marketplace",
+        "install": "/plugin install kitt-core@kitt-marketplace"
+      },
+      "fallbacks": [],
+      "chain": "Use `Refactor Agent`."
+    },
+    "skill-audit": {
+      "description": "Audit a SKILL.md against authoring best practices.",
+      "primary": {
+        "kind": "agent",
+        "name": "skill-auditor",
+        "display": "`skill-auditor`",
+        "artifact": "kitt-skill-auditor",
+        "plugin": "kitt-auditors",
+        "marketplace": "kitt-marketplace",
+        "install": "/plugin install kitt-auditors@kitt-marketplace"
+      },
+      "fallbacks": [],
+      "chain": "Use `skill-auditor`."
+    },
+    "skill-authoring": {
+      "description": "Author or restructure a SKILL.md (structure, router pattern, references, validation).",
+      "primary": {
+        "kind": "skill",
+        "name": "kitt-create-agent-skills",
+        "display": "`kitt-create-agent-skills`",
+        "artifact": "kitt-create-agent-skills",
+        "plugin": "kitt-core",
+        "marketplace": "kitt-marketplace",
+        "install": "/plugin install kitt-core@kitt-marketplace",
+        "invoke": "/kitt-create-agent-skills"
+      },
+      "fallbacks": [],
+      "chain": "Use `kitt-create-agent-skills`."
+    },
+    "skill-capture": {
+      "description": "Decide whether and where to capture a hard-won lesson as a reusable skill.",
+      "primary": {
+        "kind": "skill",
+        "name": "kitt-capture-skill",
+        "display": "`kitt-capture-skill`",
+        "artifact": "kitt-capture-skill",
+        "plugin": "kitt-meta",
+        "marketplace": "kitt-marketplace",
+        "install": "/plugin install kitt-meta@kitt-marketplace",
+        "invoke": "/kitt-capture-skill"
+      },
+      "fallbacks": [],
+      "chain": "Use `kitt-capture-skill`."
+    },
+    "subagent-audit": {
+      "description": "Audit a subagent definition.",
+      "primary": {
+        "kind": "agent",
+        "name": "subagent-auditor",
+        "display": "`subagent-auditor`",
+        "artifact": "kitt-subagent-auditor",
+        "plugin": "kitt-auditors",
+        "marketplace": "kitt-marketplace",
+        "install": "/plugin install kitt-auditors@kitt-marketplace"
+      },
+      "fallbacks": [],
+      "chain": "Use `subagent-auditor`."
+    },
+    "subagent-authoring": {
+      "description": "Author subagents and decide what belongs in one.",
+      "primary": {
+        "kind": "skill",
+        "name": "kitt-create-subagents",
+        "display": "`kitt-create-subagents`",
+        "artifact": "kitt-create-subagents",
+        "plugin": "kitt-core",
+        "marketplace": "kitt-marketplace",
+        "install": "/plugin install kitt-core@kitt-marketplace",
+        "invoke": "/kitt-create-subagents"
+      },
+      "fallbacks": [],
+      "chain": "Use `kitt-create-subagents`."
+    },
+    "turbo-jam-stack-reference": {
+      "description": "Turbo JAM house-stack reference (plain HTML, CSS, ES modules, Hotwire Turbo).",
+      "primary": {
+        "kind": "skill",
+        "name": "kitt-build-turbo-jam-sites",
+        "display": "`kitt-build-turbo-jam-sites`",
+        "artifact": "kitt-build-turbo-jam-sites",
+        "plugin": "kitt-turbo-jam",
+        "marketplace": "kitt-marketplace",
+        "install": "/plugin install kitt-turbo-jam@kitt-marketplace",
+        "invoke": "/kitt-build-turbo-jam-sites"
+      },
+      "fallbacks": [],
+      "chain": "Use `kitt-build-turbo-jam-sites`."
+    }
+  }
+}

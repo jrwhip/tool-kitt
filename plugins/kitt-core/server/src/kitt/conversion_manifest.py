@@ -142,20 +142,13 @@ AGENT_TIERS: dict[str, list[str] | dict[str, str]] = {
     ],
     "tier2": [
         # Path references only (skill reference files under
-        # `skills/...` or `.ai-cli/shared/skills/...`)
+        # `skills/...` or `.ai-cli/shared/skills/...`). Every name here
+        # must be a catalog agent: tests/test_roles.py (T9) holds this
+        # table against catalog/artifacts.yaml.
         "kitt-angular-perfectionist-reviewer",
         "kitt-angular-architect",
-        "kitt-java-architect",
         "kitt-python-architect",
-        "kitt-ios-architect",
-        "kitt-accessibility-architect",
-        "kitt-accessibility-perfectionist-reviewer",
-        "kitt-java-perfectionist-reviewer",
         "kitt-python-perfectionist-reviewer",
-        "kitt-security-architect",
-        "kitt-security-perfectionist-reviewer",
-        "kitt-vanilla-web-architect",
-        "kitt-vanilla-web-perfectionist-reviewer",
         "kitt-turbo-jam-architect",
         "kitt-turbo-jam-perfectionist-reviewer",
     ],
@@ -164,43 +157,46 @@ AGENT_TIERS: dict[str, list[str] | dict[str, str]] = {
     },
 }
 
-# Skill-tool wrapper commands: command name -> the skill it wraps plus a
-# Copilot-appropriate description. On Claude these bodies call the Skill
-# tool; on Copilot the skill is installed natively under
-# ~/.copilot/skills/, so ``to_copilot_skill`` rewrites the body to
-# invoke ``/<skill-name>`` directly. The descriptions are overridden
-# here (not carried from the command frontmatter) because the originals
+# Skill-tool wrapper commands: command name -> the ROLE it wraps (see
+# catalog/roles.yaml) plus a Copilot-appropriate description. On Claude
+# these bodies call the Skill tool with ``{{role:<role>|ref:skill}}``; on
+# Copilot the role's provider ships as a native skill, so
+# ``to_copilot_skill`` rewrites the body to invoke
+# ``{{role:<role>|invoke}}`` directly. Naming the role rather than the
+# skill means a provider swap in roles.yaml retargets both harnesses.
+# The descriptions are overridden here (not carried from the command
+# frontmatter) because the originals
 # name Claude Code / Claude-to-Claude pipelines, which must not leak
 # into generated Copilot skills. Data-driven so adding a wrapper is one
 # entry here plus its tier-3 reason above.
 SKILL_WRAPPER_COMMANDS: dict[str, dict[str, str]] = {
     "kitt-create-agent-skill": {
-        "skill": "kitt-create-agent-skills",
+        "role": "skill-authoring",
         "description": (
             "Create or edit Agent Skills with expert guidance on structure "
             "and best practices"
         ),
     },
     "kitt-create-hook": {
-        "skill": "kitt-create-hooks",
+        "role": "hook-authoring",
         "description": (
-            "Invoke the create-hooks skill for expert guidance on hook "
-            "development"
+            "Expert guidance on designing, configuring and debugging "
+            "lifecycle hooks"
         ),
     },
     "kitt-create-meta-prompt": {
-        "skill": "kitt-create-meta-prompts",
+        "role": "meta-prompt-authoring",
         "description": (
             "Create optimized prompts for agent-to-agent pipelines "
             "(research -> plan -> implement)"
         ),
     },
     "kitt-create-subagent": {
-        "skill": "kitt-create-subagents",
+        "role": "subagent-authoring",
         "description": "Create specialized subagents with expert guidance",
     },
     "kitt-capture": {
-        "skill": "kitt-capture-skill",
+        "role": "skill-capture",
         "description": (
             "Capture hard-won knowledge from this session as a reusable "
             "skill (project-scoped or user-level)"

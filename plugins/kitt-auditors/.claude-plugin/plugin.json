@@ -9,5 +9,15 @@
   "keywords": [
     "meta",
     "quality"
-  ]
+  ],
+  "metadata": {
+    "kitt": {
+      "provides": [
+        "command-audit",
+        "skill-audit",
+        "subagent-audit"
+      ],
+      "consumes": []
+    }
+  }
 }

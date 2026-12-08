@@ -32,6 +32,12 @@ marketplace at ``.github/plugin/marketplace.json``. Copilot checks
 marketplace.json``, so one repo can host both marketplaces and each CLI
 gets its own tree.
 
+Role tokens (``{{role:<id>[|form]}}``) are resolved for Copilot from
+``catalog/roles.yaml``, and the artifact ledger decides what ships:
+a component reaches this tree only when its ``ships`` list in
+``catalog/artifacts.yaml`` names ``copilot``. The ledger and the tier
+tables must agree; a disagreement fails the build.
+
 MCP tool names. The catalog spells KITT tools ``mcp__kitt__<tool>``.
 Copilot grants an MCP server's tools as ``<server>/<tool>``, so the
 Copilot tree rewrites them to ``kitt/<tool>`` (frontmatter and prose
@@ -54,8 +60,10 @@ from .converters import is_convertible, to_copilot_agent, to_copilot_skill
 
 if TYPE_CHECKING:
     from .build_plugins import PluginPlan
+    from .roles import RoleRegistry
 
 Rewrite = Callable[[str, str], str]
+Resolve = Callable[[str], str]
 
 COPILOT_MANIFEST_DIR = ".github/plugin"
 """Where Copilot's legacy-format ``plugin.json`` and the Copilot
@@ -104,14 +112,47 @@ def copilot_tool_prefix(server_key: str) -> str:
     return f"{server_key}/"
 
 
+def _ships_to_copilot(
+    registry: RoleRegistry | None, pack: str, rel: str, kind: str, name: str
+) -> bool:
+    """The ledger's verdict, held against the tier tables.
+
+    Without a registry the tier tables decide alone (the pre-ledger
+    behaviour, kept for callers that plan without a catalog).
+    """
+    convertible = is_convertible(name, kind, cli="copilot")  # type: ignore[arg-type]
+    if registry is None:
+        return convertible
+    ships = registry.file_ships(pack, rel, "copilot")
+    if ships != convertible:
+        from .roles import RoleRegistryError
+
+        raise RoleRegistryError(
+            f"{kind} {name!r}: catalog/artifacts.yaml says it "
+            f"{'ships' if ships else 'does not ship'} to copilot, but "
+            "conversion_manifest.py tiers make it "
+            f"{'convertible' if convertible else 'not convertible'}; "
+            "make them agree"
+        )
+    return ships
+
+
 def plan_copilot_plugin(
-    plan: PluginPlan, prefix: str, rewrite: Rewrite
+    plan: PluginPlan,
+    prefix: str,
+    rewrite: Rewrite,
+    registry: RoleRegistry | None = None,
 ) -> CopilotPluginPlan:
     """Render one Copilot plugin from a Claude :class:`PluginPlan`.
 
     ``rewrite(text, prefix)`` is the tool-name rewrite from
     :mod:`kitt.build_plugins`, passed in to keep the import one-way.
+    ``registry`` scopes emission to artifacts whose ledger ``ships``
+    names copilot and resolves role tokens for Copilot. ``plan`` must be
+    the unscoped catalog plan, so an artifact retired on Claude can still
+    ship here.
     """
+    resolve_text = registry.resolve_text if registry is not None else None
     out = CopilotPluginPlan(
         name=plan.name,
         pack=plan.pack,
@@ -123,34 +164,58 @@ def plan_copilot_plugin(
         top = rel.split("/", 1)[0]
         source: Path = emitted.source
 
+        def resolve(text: str, _src: Path = source) -> str:
+            if resolve_text is None:
+                return text
+            return resolve_text(text, "copilot", str(_src))
+
         if top == "agents":
             name = source.stem
-            if not is_convertible(name, "agent", cli="copilot"):
+            if not _ships_to_copilot(registry, plan.pack, rel, "agent", name):
                 out.skipped.append(f"agent:{name}")
                 continue
-            text = to_copilot_agent(source.read_text(encoding="utf-8"), name)
+            text = to_copilot_agent(
+                source.read_text(encoding="utf-8"),
+                name,
+                resolve if registry is not None else None,
+            )
             out.files[f"agents/{name}{COPILOT_AGENT_SUFFIX}"] = _md(
                 rewrite(text, prefix)
             )
             out.agents.append(name)
         elif top == "commands":
             name = source.stem
-            if not is_convertible(name, "command", cli="copilot"):
+            if not _ships_to_copilot(registry, plan.pack, rel, "command", name):
                 out.skipped.append(f"command:{name}")
                 continue
-            text = to_copilot_skill(source.read_text(encoding="utf-8"), name)
+            text = to_copilot_skill(
+                source.read_text(encoding="utf-8"),
+                name,
+                resolve if registry is not None else None,
+            )
             out.files[f"skills/{name}/SKILL.md"] = _md(rewrite(text, prefix))
             out.skills.append(name)
         elif top == "skills" or top in COPILOT_AUXILIARY_DIRS:
+            if registry is not None and not registry.file_ships(
+                plan.pack, rel, "copilot"
+            ):
+                continue
             if source.suffix.lower() == ".md":
                 out.files[rel] = _md(
-                    rewrite(source.read_text(encoding="utf-8"), prefix)
+                    rewrite(resolve(source.read_text(encoding="utf-8")), prefix)
                 )
             else:
                 out.files[rel] = source
-        # hooks/ and anything else: not part of the Copilot tree.
+        # hooks/ and anything else: not part of the Copilot tree. The
+        # ledger agrees: every hook is `ships: [claude]` until a Copilot
+        # hook emitter exists (kitt.roles refuses a copilot hook).
 
-    out.skills = sorted(set(out.skills) | set(plan.skills))
+    catalog_skills = (
+        plan.skills
+        if registry is None
+        else [s for s in plan.skills if registry.ships(s, "copilot")]
+    )
+    out.skills = sorted(set(out.skills) | set(catalog_skills))
     out.agents.sort()
     out.skipped.sort()
     return out
@@ -278,13 +343,15 @@ def copy_server_bundle(
     resources_dirname: str,
     prefix: str,
     rewrite: Rewrite,
+    resolve: Resolve | None = None,
 ) -> int:
     """Copy the Claude tree's built ``server/`` into the Copilot tree.
 
     The lock and package source carry over byte for byte. Markdown under
     ``resources/`` is re-rendered from the catalog with the Copilot tool
-    prefix: ``get_pack_template`` hands it straight to a model, so a
-    Claude-form tool name there would be a dead reference on Copilot.
+    prefix (and Copilot role resolution): ``get_pack_template`` hands it
+    straight to a model, so a Claude-form tool name there would be a dead
+    reference on Copilot.
     """
     count = 0
     resources = claude_server / resources_dirname
@@ -294,7 +361,10 @@ def copy_server_bundle(
         dest.parent.mkdir(parents=True, exist_ok=True)
         if resources in source.parents and source.suffix.lower() == ".md":
             catalog_source = catalog_root / source.relative_to(resources)
-            text = rewrite(catalog_source.read_text(encoding="utf-8"), prefix)
+            text = catalog_source.read_text(encoding="utf-8")
+            if resolve is not None:
+                text = resolve(text)
+            text = rewrite(text, prefix)
             dest.write_text(text, encoding="utf-8")
         else:
             shutil.copy2(source, dest)

@@ -1,6 +1,6 @@
 ---
 name: kitt-create-hook
-description: Invoke the create-hooks skill for expert guidance on hook development
+description: Expert guidance on designing, configuring and debugging lifecycle hooks
 disable-model-invocation: true
 ---
 

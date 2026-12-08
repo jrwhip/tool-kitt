@@ -59,22 +59,30 @@ from kitt.build_plugins import (
     server_plugin_name,
     to_semver,
 )
+from kitt.roles import load_registry
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 CATALOG_ROOT = REPO_ROOT / "catalog"
+REGISTRY = load_registry(CATALOG_ROOT)
 
 
 def _expected_bytes(source: Path) -> bytes:
     """What ``source`` must look like once emitted.
 
-    Everything is copied verbatim except markdown, which carries the
-    declared MCP tool-name rewrite. Encoding the expectation once, here,
+    Everything is copied verbatim except markdown, which carries the two
+    declared transformations: role tokens resolved for Claude Code, then
+    the MCP tool-name rewrite. Encoding the expectation once, here,
     keeps the drift tests honest without letting them ignore content.
     """
     if source.suffix.lower() not in REWRITTEN_SUFFIXES:
         return source.read_bytes()
-    text = rewrite_tool_names(source.read_text(encoding="utf-8"))
+    text = REGISTRY.resolve_text(source.read_text(encoding="utf-8"), "claude")
+    text = rewrite_tool_names(text)
     return text.encode("utf-8")
+
+
+def _copilot_resolve(text: str) -> str:
+    return REGISTRY.resolve_text(text, "copilot")
 
 
 @pytest.fixture(scope="module")
@@ -353,6 +361,7 @@ class TestCatalogDrift:
             out_dir / MARKER_NAME,
             out_dir / ".claude-plugin" / "marketplace.json",
             out_dir / "kitt-core" / ".mcp.json",
+            out_dir / "kitt-core" / "data" / "roles.resolved.json",
         }
         for plugin_dir in _plugin_dirs(out_dir):
             generated.add(plugin_dir / ".claude-plugin" / "plugin.json")
@@ -1130,7 +1139,9 @@ class TestCopilotTree:
         assert emitted >= 15
         assert skipped >= 5, "the kitt-configure-* commands are Claude-only"
 
-    def test_catalog_skills_carry_only_the_tool_rename(self, copilot_dir: Path):
+    def test_catalog_skills_carry_only_the_tool_rename_and_role_resolution(
+        self, copilot_dir: Path
+    ):
         from kitt.build_plugins import copilot_rewrite_tool_names
 
         checked = 0
@@ -1145,7 +1156,7 @@ class TestCopilotTree:
                     dest = copilot_dir / plugin_name_for_pack(pack_dir.name) / rel
                     if source.suffix.lower() == ".md":
                         expected = copilot_rewrite_tool_names(
-                            source.read_text(encoding="utf-8")
+                            _copilot_resolve(source.read_text(encoding="utf-8"))
                         ).encode("utf-8")
                     else:
                         expected = source.read_bytes()

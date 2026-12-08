@@ -9,5 +9,13 @@
   "keywords": [
     "meta",
     "authoring"
-  ]
+  ],
+  "metadata": {
+    "kitt": {
+      "provides": [
+        "skill-capture"
+      ],
+      "consumes": []
+    }
+  }
 }

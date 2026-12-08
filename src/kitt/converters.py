@@ -14,6 +14,7 @@ Uses conversion_manifest for tier-aware conversion:
 from __future__ import annotations
 
 import re
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import Any, Literal
 
@@ -26,6 +27,29 @@ from .conversion_manifest import (
     apply_path_replacements,
     get_tier,
 )
+
+Resolve = Callable[[str], str]
+"""Role-token resolver bound to one harness (see :mod:`kitt.roles`)."""
+
+
+def _copilot_resolver(resolve: Resolve | None) -> Resolve:
+    """The caller's resolver, else the repo registry's Copilot one.
+
+    The default is loaded lazily and only when the text carries a role
+    token, so converting token-free content needs no catalog at all.
+    """
+    if resolve is not None:
+        return resolve
+
+    def default(text: str) -> str:
+        if "{{role:" not in text:
+            return text
+        from .roles import default_registry
+
+        return default_registry().resolve_text(text, "copilot")
+
+    return default
+
 
 # Claude -> Copilot tool-name mapping, normalized to Copilot's CANONICAL
 # tool names (docs.github.com custom-agents reference, fetched
@@ -153,7 +177,9 @@ def to_gemini_toml(content: str, resource_name: str = "") -> str:
     return "\n".join(lines)
 
 
-def to_copilot_agent(content: str, resource_name: str = "") -> str:
+def to_copilot_agent(
+    content: str, resource_name: str = "", resolve: Resolve | None = None
+) -> str:
     """
     Convert Claude agent format to Copilot .agent.md format.
 
@@ -167,7 +193,10 @@ def to_copilot_agent(content: str, resource_name: str = "") -> str:
     - tools → mapped to Copilot equivalents
     - body → unchanged (Markdown works in both)
     - Path replacements for tier 2 content
+    - Role tokens (``{{role:...}}``) resolved for Copilot via ``resolve``
+      (default: the repo checkout's role registry)
     """
+    resolve = _copilot_resolver(resolve)
     parsed = parse_claude(content)
     frontmatter = parsed.frontmatter
     body = parsed.body
@@ -213,9 +242,9 @@ def to_copilot_agent(content: str, resource_name: str = "") -> str:
     # Build output
     if new_fm:
         yaml_str = yaml.dump(new_fm, default_flow_style=False, sort_keys=False).strip()
-        return f"---\n{yaml_str}\n---\n\n{body}"
+        return resolve(f"---\n{yaml_str}\n---\n\n{body}")
     else:
-        return body
+        return resolve(body)
 
 
 def _derive_description(frontmatter: dict[str, Any], body: str, resource_name: str) -> str:
@@ -253,15 +282,15 @@ def _skill_wrapper_body(resource_name: str, original_body: str) -> str:
     The Claude originals are one-liners like ``Invoke the
     create-agent-skills skill for: $ARGUMENTS`` executed via the Skill
     tool (``allowed-tools: Skill(...)``). Copilot has no Skill tool, but
-    the wrapped skill itself ships as a native Agent Skill in the KITT
-    Copilot plugins, so the generated body points straight at it by
-    name. No install path is named: a plugin install does not put it
-    under ``~/.copilot/skills/``.
+    the role's Copilot provider ships as a native Agent Skill, so the
+    generated body points straight at it by its invocation, as a role
+    token the caller resolves. No install path is named: a plugin
+    install does not put it under ``~/.copilot/skills/``.
     """
-    skill_name = SKILL_WRAPPER_COMMANDS[resource_name]["skill"]
+    role = SKILL_WRAPPER_COMMANDS[resource_name]["role"]
     takes_args = "$ARGUMENTS" in original_body
     lines = [
-        f"Load and follow the `/{skill_name}` Agent Skill.",
+        f"Load and follow the `{{{{role:{role}|invoke}}}}` Agent Skill.",
     ]
     if takes_args:
         lines.append(
@@ -270,7 +299,9 @@ def _skill_wrapper_body(resource_name: str, original_body: str) -> str:
     return "\n".join(lines)
 
 
-def to_copilot_skill(content: str, resource_name: str) -> str:
+def to_copilot_skill(
+    content: str, resource_name: str, resolve: Resolve | None = None
+) -> str:
     """
     Convert a Claude slash command to a Copilot Agent Skill (SKILL.md).
 
@@ -291,7 +322,10 @@ def to_copilot_skill(content: str, resource_name: str) -> str:
     - ``allowed-tools`` is intentionally dropped: the Claude values
       (``Skill(...)``, ``SlashCommand``) do not map to Copilot's tool
       set, and an over-restrictive allowlist would break the skill.
+    - role tokens resolved for Copilot via ``resolve`` (default: the
+      repo checkout's role registry), after ``allowed-tools`` is gone
     """
+    resolve = _copilot_resolver(resolve)
     parsed = parse_claude(content)
     frontmatter = parsed.frontmatter
     body = parsed.body
@@ -326,7 +360,7 @@ def to_copilot_skill(content: str, resource_name: str) -> str:
         new_fm["disable-model-invocation"] = True
 
     yaml_str = yaml.dump(new_fm, default_flow_style=False, sort_keys=False).strip()
-    return f"---\n{yaml_str}\n---\n\n{body}\n"
+    return resolve(f"---\n{yaml_str}\n---\n\n{body}\n")
 
 
 def is_convertible(
