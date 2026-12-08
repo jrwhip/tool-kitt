@@ -51,7 +51,7 @@ from __future__ import annotations
 
 import json
 import re
-from collections.abc import Iterable, Mapping
+from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass, field
 from functools import lru_cache
 from pathlib import Path
@@ -659,7 +659,7 @@ class RoleRegistry:
             )
         return resolved
 
-    def resolver(self, harness: str):  # noqa: ANN201 - simple closure
+    def resolver(self, harness: str) -> Callable[..., str]:
         """``resolve(text, source=None)`` bound to one harness."""
 
         def resolve(text: str, source: str | None = None) -> str:
