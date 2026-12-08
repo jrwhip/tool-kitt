@@ -122,3 +122,22 @@ class TestCatalogYamlExamplesParse:
             yaml.safe_load(text)
         except yaml.YAMLError as e:
             pytest.fail(f"{_rel_id(yaml_path)} failed to parse: {e}")
+
+
+def test_doctor_recommendations_name_only_real_packs():
+    """Every pack kitt-doctor recommends exists in catalog.yaml (the old
+    ``react`` and ``java`` entries named packs that never shipped)."""
+    root = Path(__file__).resolve().parents[1]
+    packs = set(yaml.safe_load((root / "catalog.yaml").read_text(encoding="utf-8"))["packs"])
+    table = yaml.safe_load(
+        (root / "catalog" / "_core" / "data" / "doctor-recommendations.yaml").read_text(
+            encoding="utf-8"
+        )
+    )
+    named = {
+        pack
+        for section in ("framework_to_pack", "language_to_pack")
+        for recommended in (table.get(section) or {}).values()
+        for pack in recommended
+    }
+    assert named and named <= packs, sorted(named - packs)
