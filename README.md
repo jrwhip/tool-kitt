@@ -71,6 +71,25 @@ lists them under `metadata.kitt.recommends`, and every Claude Code chain
 ends in a kitt artifact or a built-in, so a missing plugin degrades to
 the fallback instead of disabling `kitt-core`.
 
+### Review rules in each repository
+
+The harness reviewers read their instructions from the repository, not
+from a plugin: Claude Code review reads `REVIEW.md` at the repository
+root on the default branch, and Copilot code review reads
+`.github/instructions/*.instructions.md`. `/kitt-sync-review-rules`
+(also a step of `/kitt-init-project`) writes each stack pack's review
+rules into both, per repository. At a workspace root it writes to every
+member repository and never to the root. In `REVIEW.md`, kitt owns only
+the block between the `kitt:review-rules` markers, so your own rules sit
+beside it. Stacks with no kitt pack (Java, Go, React, ...) are reported
+and left alone. The rules are a checkable summary; each pack's
+perfectionist reviewer agent is still the deep review. `REVIEW.md`
+takes effect once it is merged to the default branch.
+
+`/kitt-doctor` also reports, per role, whether the primary provider is
+installed, whether kitt is falling back to its own provider, and the
+install command for the primary.
+
 ### Prerequisite: uv
 
 `kitt-core` runs its MCP server through [uv](https://docs.astral.sh/uv/).

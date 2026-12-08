@@ -174,6 +174,33 @@ A license text that must travel with a vendored artifact lives at
 directory as owned by the artifact, so it ships exactly where the
 artifact ships.
 
+## Runtime check: kitt-doctor "Role providers"
+
+kitt-doctor reads the tree's `kitt-core/data/roles.resolved.json` and
+the installed plugin list (`claude plugin list --json` on Claude Code,
+`copilot plugin list` on Copilot CLI, plus any skill directories) and
+reports each role as `primary` (the primary is present), `fallback`
+(a later provider in the chain is filling in) or `missing`, with the
+primary's install command. The logic is `src/kitt/role_providers.py`:
+standard library only, so the skill runs it straight from the installed
+server (`server/src/kitt/role_providers.py`) without the server's
+virtual environment. Built-ins and docs providers always count as
+present; a kitt artifact counts when its kitt plugin is installed; an
+external provider counts when its plugin is installed and enabled, or,
+for a skill, when a skill of that name is in a scanned skill directory.
+
+## The `review-rules` role
+
+`review-rules` (provider: `kitt-sync-review-rules` on both harnesses)
+puts each stack pack's review rules where the harness reviewers read
+them. The rules live in `catalog/<pack>/review-rules/<pack>.md` (with
+the Copilot `apply_to` globs in frontmatter), ship in the server's
+bundled resources, and are written by the `write_review_rules` MCP tool:
+a marked block in each repository's `REVIEW.md` and one
+`.github/instructions/kitt-<pack>-review.instructions.md` per pack. The
+rules files are served raw by a wheel install, so T7 keeps role tokens
+out of them, and T5 keeps official provider names out of them.
+
 ## What is not here yet
 
 - **T8.** Routing evals do not run per harness, and their fixtures do
@@ -181,9 +208,8 @@ artifact ships.
   catalog. Where a role's Claude Code primary is external, fixtures
   name the kitt artifact in the chain (`kitt-cross-harness-authoring`),
   which is the Copilot primary and the Claude Code fallback.
-- **Runtime checks.** kitt-doctor has no "Role providers" step yet, so
-  it does not yet detect or recommend the official authoring plugins.
-  No generated "Role providers" table exists in the Copilot README yet.
+- **Generated README table.** No generated "Role providers" table
+  exists in the Copilot README yet.
 - **Copilot hooks.** No kitt hook ships to Copilot. The loader rejects
   `ships: [copilot]` on a hook until a Copilot hook emitter exists.
 - **Live Copilot checks.** Copilot plan mode, `/review`, and installing
