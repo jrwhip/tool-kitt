@@ -14,6 +14,7 @@ Make a fresh project AI-ready in one operator command. After this skill runs to 
   - `GEMINI.md` at the target (one-line `@AGENTS.md` import)
   - `.github/copilot-instructions.md` at workspace root (short self-contained reference; Copilot only reads this file from workspace root, and `@`-import support is version-dependent, CLI v1.0.66+ only, so the plain reference works everywhere)
 - `LEARNINGS.md` created (empty) so the CRAG read path has a target file when the auditor first writes a lesson.
+- The stack review rules automated code review reads: a kitt block in `REVIEW.md` and `.github/instructions/kitt-<pack>-review.instructions.md` for Copilot, for each kitt stack pack that applies (the {{role:review-rules}} procedure). Only in a git repository root.
 - A `/kitt-doctor` re-run that returns "ready" or specifically names the remaining human-required edits.
 
 **Workspace root variant.** When the target is the parent directory of several sibling projects (detection says `container`, or a `workspace` `kitt.yml` already exists), the root gets a different set: a `workspace` `kitt.yml` naming the members, a root `AGENTS.md` in the workspace shape below, `CLAUDE.md` and `GEMINI.md` pointers, `.github/copilot-instructions.md`, and a root `LEARNINGS.md` seeded with the union of every member's stack tags. No spec stubs, tracking document, or handoff contract at the root; those are per-member, and each member lacking setup is offered its own init in turn. The workspace `AGENTS.md` outline:
@@ -48,6 +49,7 @@ Do NOT run during a crew run. This is setup, not runtime.
    - Files to be created: list each path (e.g. `apps/example-app/kitt.yml`, `apps/example-app/specs/coder-spec.md`, `apps/example-app/specs/tester-spec.md`, `apps/example-app/AGENTS.md`, `apps/example-app/CLAUDE.md`, `apps/example-app/GEMINI.md`, `<workspace>/.github/copilot-instructions.md`, `apps/example-app/LEARNINGS.md`).
    - Packs to install: list missing packs and the exact `/plugin install <pack>@kitt-marketplace` commands the operator will run after the skill finishes.
    - MCPs to install: list missing MCPs and their install commands.
+   - Review rules: call `mcp__kitt__write_review_rules` with the absolute target and `dry_run: true`, and list the files it would create or update, plus any `uncovered_stacks` (stacks no kitt pack covers; say so rather than inventing rules).
    - "Confirm with `yes` to proceed."
 
    **Workspace-root plan** (when detection says `container` or `workspace`) renders instead:
@@ -72,9 +74,11 @@ Do NOT run during a crew run. This is setup, not runtime.
 
    f. Call `mcp__kitt__seed_learnings` with the absolute target path and the detected stack tags (`angular`, `fastapi`, `turbo-jam`; pass each that applies). The tool appends curated foundational lessons for the stack to `<target>/LEARNINGS.md` (creating the file if needed) AND registers the workspace in `~/.kitt/workspaces.txt` so cross-workspace reads can aggregate it. Seed entries are marked `seed: true` and bypass the recency cutoff in the CRAG prefilter, so they remain retrievable forever. This is what makes the RAG retrieval path produce useful output on day one of a new project; without seeded entries, the corpus would be empty until the first auditor distillation. Unknown stacks (e.g. Rust, Go) are skipped with no error. If `seed_learnings` returns an error (e.g. no seed files for the detected stack), surface it and continue without seeding rather than abort the whole init.
 
+   g. `mcp__kitt__write_review_rules` with the absolute target and `dry_run: false`. It writes the kitt block of `<target>/REVIEW.md` (text outside the block stays the user's) and one Copilot instructions file per applicable stack pack. A repository entry with `skipped` (not a git repository root, or no pack applies) or `error` (broken markers, size limit) is reported and the init continues; the review rules are not a precondition for anything else. Tell the operator that `REVIEW.md` takes effect only once it is merged to the default branch.
+
    If any write returns an `Error:` string, surface it, stop the sequence, and tell the operator which step failed. Do not silently continue.
 
-   **7-W (workspace root).** On confirm of the workspace-root plan: (a) `mcp__kitt__propose_kitt_yml` with target `.` -> `mcp__kitt__write_kitt_yml` at `<workspace_root>`; the proposal is a `workspace` file, show it verbatim and keep its TODO comments. (b) Skip the spec, tracking-doc, and handoff-contract stubs; the tools refuse at a workspace root by design. (c) Draft and write the root `AGENTS.md` in the workspace shape, the two one-line pointer files, and `.github/copilot-instructions.md`, checking each destination first. (d) `mcp__kitt__seed_learnings` with `<workspace_root>` and the union of the members' stack tags (`angular`, `fastapi`, `turbo-jam`; whichever apply). (e) **Member loop:** for each member lacking setup, print `Initializing KITT setup for <workspace_root>/<path>.` and run steps 3 to 7 with that member as the target and the member itself as the workspace (it is its own repository, so its Copilot file lands at `<member>/.github/copilot-instructions.md`, not at the container root), each with its own confirm. The operator may skip a member; record the skip in the final report.
+   **7-W (workspace root).** On confirm of the workspace-root plan: (a) `mcp__kitt__propose_kitt_yml` with target `.` -> `mcp__kitt__write_kitt_yml` at `<workspace_root>`; the proposal is a `workspace` file, show it verbatim and keep its TODO comments. (b) Skip the spec, tracking-doc, and handoff-contract stubs; the tools refuse at a workspace root by design. (c) Draft and write the root `AGENTS.md` in the workspace shape, the two one-line pointer files, and `.github/copilot-instructions.md`, checking each destination first. (d) `mcp__kitt__seed_learnings` with `<workspace_root>` and the union of the members' stack tags (`angular`, `fastapi`, `turbo-jam`; whichever apply). (e) **Member loop:** for each member lacking setup, print `Initializing KITT setup for <workspace_root>/<path>.` and run steps 3 to 7 with that member as the target and the member itself as the workspace (it is its own repository, so its Copilot file lands at `<member>/.github/copilot-instructions.md`, not at the container root, and its review rules land in `<member>/REVIEW.md`), each with its own confirm. Review rules are never written at the workspace root. The operator may skip a member; record the skip in the final report.
 
 8. **On non-confirm: do nothing.** Report no files written.
 
@@ -103,6 +107,7 @@ You MAY:
 - Call `mcp__kitt__write_spec_stubs`.
 - Call `mcp__kitt__write_tracking_doc_stub` and `mcp__kitt__write_handoff_contract_stub` to drop the pack-shipped templates so role agents never have to filesystem-search for them at run time.
 - Draft the agent-instructions files' content directly and write them with the Write tool at their documented destinations, after checking for and refusing to silently overwrite existing files.
+- Call `mcp__kitt__write_review_rules` (dry run while planning, then a real run after confirmation) to land the stack review rules.
 - Call `mcp__kitt__seed_learnings` to seed the project's `LEARNINGS.md` with curated starter lessons for the detected stack.
 - Read existing project files for context.
 

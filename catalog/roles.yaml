@@ -259,6 +259,13 @@ roles:
       claude: [{kind: skill, artifact: kitt-create-agent-instructions}]
       copilot: [{kind: skill, artifact: kitt-create-agent-instructions}]
 
+  review-rules:
+    description: Write each repository's stack review rules where automated code review reads them (REVIEW.md block, Copilot .github/instructions).
+    retirable: false
+    providers:
+      claude: [{kind: skill, artifact: kitt-sync-review-rules}]
+      copilot: [{kind: skill, artifact: kitt-sync-review-rules}]
+
   codebase-instructions:
     description: Draft the project section of an instructions file (build, test, layout) from the codebase itself.
     retirable: true

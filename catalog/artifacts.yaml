@@ -150,6 +150,11 @@ artifacts:
     pack: _core
     ships: [claude, copilot]
     roles: [command-audit, command-authoring, hook-authoring, skill-audit, skill-authoring, subagent-audit, subagent-authoring]
+  kitt-sync-review-rules:
+    kind: skill
+    pack: _core
+    ships: [claude, copilot]
+    roles: [review-rules]
   kitt-add-to-todos:
     kind: command
     pack: _core
