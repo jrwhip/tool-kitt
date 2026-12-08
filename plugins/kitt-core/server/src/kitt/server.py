@@ -29,9 +29,9 @@ from .tools import (
     learnings,
     osv_check,
     pack_templates,
+    review_rules,
     routing_eval,
     skill_guard,
-    skill_usage,
     stack_detect,
     stub_writers,
 )
@@ -250,13 +250,13 @@ def create_app(
     osv_check.register(mcp)
     skill_guard.register(mcp)
     routing_eval.register(mcp)
-    skill_usage.register(mcp)
     stack_detect.register(mcp)
     kitt_yml.register(mcp)
     stub_writers.register(mcp)
     crew_contracts.register(mcp)
     crew_models.register(mcp)
     pack_templates.register(mcp)
+    review_rules.register(mcp)
 
     return mcp
 

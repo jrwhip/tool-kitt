@@ -1,0 +1,8 @@
+{
+  "sessionId": "cop98765-0000-0000-0000-000000000000",
+  "timestamp": 1765190402000,
+  "cwd": "/tmp/project",
+  "transcriptPath": "/tmp/events.jsonl",
+  "stopReason": "end_turn",
+  "stop_hook_active": false
+}

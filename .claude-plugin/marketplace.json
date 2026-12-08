@@ -9,7 +9,7 @@
     {
       "name": "kitt-core",
       "source": "./plugins/kitt-core",
-      "description": "Foundation tools: mental models, debugging, todo management, planning",
+      "description": "Foundation tools: project setup, kitt.yml and AGENTS.md, requirements, handoffs, skill capture, cross-harness authoring notes, hooks for Claude Code and Copilot CLI, and the MCP server",
       "version": "1.0.0-dev.11"
     },
     {
@@ -24,16 +24,6 @@
       ]
     },
     {
-      "name": "kitt-auditors",
-      "source": "./plugins/kitt-auditors",
-      "description": "Skill, command, and subagent quality auditors",
-      "version": "1.0.0-dev.11",
-      "keywords": [
-        "meta",
-        "quality"
-      ]
-    },
-    {
       "name": "kitt-crew",
       "source": "./plugins/kitt-crew",
       "description": "Universal four-role agent crew (scout, coder, tester, auditor): one REQ per run, API contract declared up front (OpenAPI, GraphQL, or none), spec-files-as-authority, coverage-gated. For any disciplined dev project (net-new, ongoing iteration, blocker fix, or frontend handoff).",
@@ -42,16 +32,6 @@
         "crew",
         "workflow",
         "audit"
-      ]
-    },
-    {
-      "name": "kitt-meta",
-      "source": "./plugins/kitt-meta",
-      "description": "Tools for creating new commands, skills, agents, and hooks, plus capturing hard-won knowledge as reusable skills",
-      "version": "1.0.0-dev.11",
-      "keywords": [
-        "meta",
-        "authoring"
       ]
     },
     {

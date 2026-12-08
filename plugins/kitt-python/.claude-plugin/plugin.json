@@ -11,5 +11,11 @@
     "python",
     "ai",
     "fastapi"
-  ]
+  ],
+  "metadata": {
+    "kitt": {
+      "provides": [],
+      "consumes": []
+    }
+  }
 }

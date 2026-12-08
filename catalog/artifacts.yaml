@@ -1,0 +1,582 @@
+# KITT artifact ledger: append-only.
+#
+# Every artifact kitt has ever shipped: its kind, pack, the harnesses it
+# ships to, and the roles it fills (must match the chains in roles.yaml that
+# name it). `kitt build-plugins` emits an artifact to a harness only when
+# `ships` names that harness, so this file is the authority for what each
+# tree carries. Today it reproduces the trees exactly: every skill, command
+# and agent ships to both harnesses except the vendored code-simplifier
+# agent, which ships to Copilot only (Claude Code has the built-in
+# /simplify). The hooks and their `kitt-configure-*` commands ship to both
+# since 2026-12-08 (Copilot CLI hook parity; see docs/copilot-hooks.md):
+# on Copilot the commands become skills, and token-usage is partial there.
+#
+# 2026-12-08: the overlap-map verdicts were applied; the retired entries
+# below carry their replacements. kitt-auditors and kitt-meta are retired
+# whole, and kitt-capture-skill moved from meta-authoring into _core.
+#
+# NEVER delete an entry. To stop shipping an artifact, remove the harness
+# from `ships` and add a `retired` record:
+#
+#   kitt-example:
+#     kind: skill
+#     pack: _core
+#     ships: [copilot]          # still ships where no replacement exists
+#     roles: [some-role]
+#     retired:
+#       harnesses: [claude]
+#       date: 2026-12-08
+#       replaced_by: "role some-role -> skill-creator@claude-plugins-official"
+#       reason: "official provider covers it"
+#
+# An entry retired everywhere has `ships: []` and must be gone from the
+# catalog. tests/test_roles.py (T6) holds the ledger append-only against
+# origin/main and checks that a retired artifact's roles still resolve.
+#
+# Hooks own their HOOK.yaml, its handler, and any `extra_files` in hooks/.
+
+schema: 1
+
+artifacts:
+
+  # -- _core -------------------------------------------------------
+  kitt-create-agent-instructions:
+    kind: skill
+    pack: _core
+    ships: [claude, copilot]
+    roles: [agent-instructions-bootstrap]
+  kitt-create-agent-skills:
+    kind: skill
+    pack: _core
+    ships: []
+    roles: [skill-authoring]
+    retired:
+      harnesses: [claude, copilot]
+      date: 2026-12-08
+      replaced_by: "role skill-authoring -> skill-creator@claude-plugins-official (Claude Code); kitt-cross-harness-authoring (Copilot CLI, and Claude Code fallback)"
+      reason: "overlap map: official skill-creator covers authoring and evals; only the Claude/Copilot delta stays kitt's"
+  kitt-create-hooks:
+    kind: skill
+    pack: _core
+    ships: []
+    roles: [hook-authoring]
+    retired:
+      harnesses: [claude, copilot]
+      date: 2026-12-08
+      replaced_by: "role hook-authoring -> plugin-dev@claude-plugins-official hook-development (Claude Code); kitt-cross-harness-authoring (Copilot CLI)"
+      reason: "overlap map: plugin-dev covers Claude hook authoring; the Copilot hook delta moved to kitt-cross-harness-authoring"
+  kitt-create-meta-prompts:
+    kind: skill
+    pack: _core
+    ships: []
+    roles: [meta-prompt-authoring]
+    retired:
+      harnesses: [claude, copilot]
+      date: 2026-12-08
+      replaced_by: "role meta-prompt-authoring -> docs (base model on both harnesses)"
+      reason: "overlap map DROP: prompt-chaining curriculum the base model covers"
+  kitt-create-plans:
+    kind: skill
+    pack: _core
+    ships: []
+    roles: [planning]
+    retired:
+      harnesses: [claude, copilot]
+      date: 2026-12-08
+      replaced_by: "role planning -> built-in plan mode (Claude Code /plan; Copilot CLI Shift+Tab)"
+      reason: "overlap map REPLACE: plan mode on both harnesses; the owner plans through the REQ and crew pipeline"
+  kitt-create-slash-commands:
+    kind: skill
+    pack: _core
+    ships: []
+    roles: [command-authoring]
+    retired:
+      harnesses: [claude, copilot]
+      date: 2026-12-08
+      replaced_by: "role command-authoring -> plugin-dev@claude-plugins-official command-development (Claude Code); kitt-cross-harness-authoring (Copilot CLI)"
+      reason: "overlap map: plugin-dev covers Claude command authoring; commands-as-skills on Copilot moved to kitt-cross-harness-authoring"
+  kitt-create-subagents:
+    kind: skill
+    pack: _core
+    ships: []
+    roles: [subagent-authoring]
+    retired:
+      harnesses: [claude, copilot]
+      date: 2026-12-08
+      replaced_by: "role subagent-authoring -> plugin-dev@claude-plugins-official agent-development (Claude Code); kitt-cross-harness-authoring (Copilot CLI)"
+      reason: "overlap map: plugin-dev covers Claude agent authoring; the Copilot .agent.md delta moved to kitt-cross-harness-authoring"
+  kitt-create-yml:
+    kind: skill
+    pack: _core
+    ships: [claude, copilot]
+    roles: [crew-setup]
+  kitt-debug-like-expert:
+    kind: skill
+    pack: _core
+    ships: []
+    roles: [debugging]
+    retired:
+      harnesses: [claude, copilot]
+      date: 2026-12-08
+      replaced_by: "role debugging -> docs (base model on both harnesses)"
+      reason: "overlap map DROP: generic method plus a domain loader for domains kitt never had"
+  kitt-doctor:
+    kind: skill
+    pack: _core
+    ships: [claude, copilot]
+    roles: []
+  kitt-draft-req:
+    kind: skill
+    pack: _core
+    ships: [claude, copilot]
+    roles: [requirements-format]
+  kitt-init-project:
+    kind: skill
+    pack: _core
+    ships: [claude, copilot]
+    roles: [project-setup]
+  kitt-wargame:
+    kind: skill
+    pack: _core
+    ships: [claude, copilot]
+    roles: []
+  kitt-whats-next:
+    kind: skill
+    pack: _core
+    ships: [claude, copilot]
+    roles: [handoff]
+  kitt-cross-harness-authoring:
+    kind: skill
+    pack: _core
+    ships: [claude, copilot]
+    roles: [command-audit, command-authoring, hook-authoring, skill-audit, skill-authoring, subagent-audit, subagent-authoring]
+  kitt-sync-review-rules:
+    kind: skill
+    pack: _core
+    ships: [claude, copilot]
+    roles: [review-rules]
+  kitt-add-to-todos:
+    kind: command
+    pack: _core
+    ships: []
+    roles: []
+    retired:
+      harnesses: [claude, copilot]
+      date: 2026-12-08
+      replaced_by: "base model (both harnesses)"
+      reason: "overlap map DROP: a TO-DOS.md convention the model follows on request"
+  kitt-check-todos:
+    kind: command
+    pack: _core
+    ships: []
+    roles: []
+    retired:
+      harnesses: [claude, copilot]
+      date: 2026-12-08
+      replaced_by: "base model (both harnesses)"
+      reason: "overlap map DROP: a TO-DOS.md convention the model follows on request"
+  kitt-configure-capture-skill-hook:
+    kind: command
+    pack: _core
+    ships: [claude, copilot]
+    roles: []
+  kitt-configure-git-guard:
+    kind: command
+    pack: _core
+    ships: [claude, copilot]
+    roles: [git-guard-registration]
+  kitt-configure-prompt-log:
+    kind: command
+    pack: _core
+    ships: [claude, copilot]
+    roles: [prompt-log-registration]
+  kitt-configure-skill-usage-hook:
+    kind: command
+    pack: _core
+    ships: []
+    roles: []
+    retired:
+      harnesses: [claude]
+      date: 2026-12-08
+      replaced_by: "role skill-usage-telemetry -> built-in /skill-doctor (Claude Code); no Copilot CLI equivalent (pre-existing gap)"
+      reason: "overlap map REPLACE: /skill-doctor reports per-skill usage and context cost"
+  kitt-configure-token-usage-hook:
+    kind: command
+    pack: _core
+    ships: [claude, copilot]
+    roles: []
+  kitt-consider:
+    kind: command
+    pack: _core
+    ships: []
+    roles: []
+    retired:
+      harnesses: [claude, copilot]
+      date: 2026-12-08
+      replaced_by: "base model (both harnesses)"
+      reason: "overlap map DROP: decision frameworks are model knowledge"
+  kitt-create-plan:
+    kind: command
+    pack: _core
+    ships: []
+    roles: []
+    retired:
+      harnesses: [claude, copilot]
+      date: 2026-12-08
+      replaced_by: "built-in plan mode (both harnesses)"
+      reason: "overlap map REPLACE: thin wrapper of the retired planning skill"
+  kitt-debug:
+    kind: command
+    pack: _core
+    ships: []
+    roles: []
+    retired:
+      harnesses: [claude, copilot]
+      date: 2026-12-08
+      replaced_by: "base model (both harnesses)"
+      reason: "overlap map DROP: thin wrapper of the retired debugging skill"
+  kitt-realign:
+    kind: command
+    pack: _core
+    ships: []
+    roles: []
+    retired:
+      harnesses: [claude, copilot]
+      date: 2026-12-08
+      replaced_by: "base model; Claude Code /rewind for the mechanical reset"
+      reason: "overlap map DROP"
+  kitt-run-plan:
+    kind: command
+    pack: _core
+    ships: []
+    roles: [plan-execution]
+    retired:
+      harnesses: [claude, copilot]
+      date: 2026-12-08
+      replaced_by: "role plan-execution -> built-in plan mode approval (both harnesses)"
+      reason: "overlap map REPLACE: no consumer once the planning skill is retired"
+  kitt-architect:
+    kind: agent
+    pack: _core
+    ships: []
+    roles: [architecture]
+    retired:
+      harnesses: [claude, copilot]
+      date: 2026-12-08
+      replaced_by: "role architecture -> built-in plan mode (both harnesses)"
+      reason: "overlap map REPLACE: generic persona agent with no consumer"
+  kitt-code-auditor:
+    kind: agent
+    pack: _core
+    ships: []
+    roles: [security-review]
+    retired:
+      harnesses: [claude, copilot]
+      date: 2026-12-08
+      replaced_by: "role security-review -> /security-review (Claude Code); built-in security-review agent (Copilot CLI)"
+      reason: "overlap map REPLACE: the built-ins review the real diff in a fresh context"
+  kitt-code-reviewer:
+    kind: agent
+    pack: _core
+    ships: []
+    roles: [code-review]
+    retired:
+      harnesses: [claude, copilot]
+      date: 2026-12-08
+      replaced_by: "role code-review -> /code-review (Claude Code); /review (Copilot CLI)"
+      reason: "overlap map REPLACE: the built-ins review the real diff in a fresh context"
+  kitt-mentor:
+    kind: agent
+    pack: _core
+    ships: []
+    roles: []
+    retired:
+      harnesses: [claude, copilot]
+      date: 2026-12-08
+      replaced_by: "base model; Claude Code Learning and Explanatory output styles"
+      reason: "overlap map DROP: a persona the model adopts on request"
+  code-simplifier:
+    kind: agent
+    pack: _core
+    ships: [copilot]
+    roles: [simplify]
+    note: "vendored and modified copy of Anthropic's Apache-2.0 code-simplifier agent (claude-plugins-official); Copilot CLI has no /simplify. Claude Code uses the built-in /simplify. License: data/third-party/code-simplifier/LICENSE; see NOTICE.md"
+  kitt-refactor:
+    kind: agent
+    pack: _core
+    ships: []
+    roles: [simplify]
+    retired:
+      harnesses: [claude, copilot]
+      date: 2026-12-08
+      replaced_by: "role simplify -> /simplify (Claude Code); vendored code-simplifier agent (Copilot CLI)"
+      reason: "overlap map REPLACE: generic refactoring catalogue"
+  capture-skill-trigger:
+    kind: hook
+    pack: _core
+    ships: [claude, copilot]
+    roles: []
+  git-branch-guard:
+    kind: hook
+    pack: _core
+    ships: [claude, copilot]
+    roles: []
+  prompt-log:
+    kind: hook
+    pack: _core
+    ships: [claude, copilot]
+    roles: []
+  skill-usage:
+    kind: hook
+    pack: _core
+    ships: []
+    roles: [skill-usage-telemetry]
+    retired:
+      harnesses: [claude]
+      date: 2026-12-08
+      replaced_by: "role skill-usage-telemetry -> built-in /skill-doctor (Claude Code); no Copilot CLI equivalent (pre-existing gap)"
+      reason: "overlap map REPLACE: the hook, its registrar and the skill_usage_report and pin_skill MCP tools are superseded by /skill-doctor"
+  token-usage:
+    kind: hook
+    pack: _core
+    ships: [claude, copilot]
+    roles: []
+    extra_files: [token-usage-report.py]
+
+  # -- crew --------------------------------------------------------
+  kitt-run-crew:
+    kind: skill
+    pack: crew
+    ships: [claude, copilot]
+    roles: []
+  kitt-crew-auditor:
+    kind: agent
+    pack: crew
+    ships: [claude, copilot]
+    roles: []
+  kitt-crew-coder:
+    kind: agent
+    pack: crew
+    ships: [claude, copilot]
+    roles: []
+  kitt-crew-designer:
+    kind: agent
+    pack: crew
+    ships: [claude, copilot]
+    roles: []
+  kitt-crew-evaluator:
+    kind: agent
+    pack: crew
+    ships: [claude, copilot]
+    roles: []
+  kitt-crew-scout:
+    kind: agent
+    pack: crew
+    ships: [claude, copilot]
+    roles: []
+  kitt-crew-tester:
+    kind: agent
+    pack: crew
+    ships: [claude, copilot]
+    roles: []
+
+  # -- angular -----------------------------------------------------
+  kitt-angular-developer:
+    kind: skill
+    pack: angular
+    ships: []
+    roles: [angular-framework-reference]
+    retired:
+      harnesses: [claude, copilot]
+      date: 2026-12-08
+      replaced_by: "role angular-framework-reference -> upstream angular-developer (github.com/angular/skills)"
+      reason: "overlap map REPLACE: stale vendored copy of the upstream Angular skill"
+  kitt-build-angular-apps:
+    kind: skill
+    pack: angular
+    ships: [claude, copilot]
+    roles: []
+  kitt-angular-architect:
+    kind: agent
+    pack: angular
+    ships: [claude, copilot]
+    roles: []
+  kitt-angular-perfectionist-reviewer:
+    kind: agent
+    pack: angular
+    ships: [claude, copilot]
+    roles: []
+
+  # -- python ------------------------------------------------------
+  build-python-services:
+    kind: skill
+    pack: python
+    ships: [claude, copilot]
+    roles: []
+  kitt-python-architect:
+    kind: agent
+    pack: python
+    ships: [claude, copilot]
+    roles: []
+  kitt-python-perfectionist-reviewer:
+    kind: agent
+    pack: python
+    ships: [claude, copilot]
+    roles: []
+
+  # -- turbo-jam ---------------------------------------------------
+  kitt-build-turbo-jam-sites:
+    kind: skill
+    pack: turbo-jam
+    ships: [claude, copilot]
+    roles: [turbo-jam-stack-reference]
+  kitt-turbo-jam-architect:
+    kind: agent
+    pack: turbo-jam
+    ships: [claude, copilot]
+    roles: []
+  kitt-turbo-jam-perfectionist-reviewer:
+    kind: agent
+    pack: turbo-jam
+    ships: [claude, copilot]
+    roles: []
+
+  # -- auditors ----------------------------------------------------
+  kitt-audit-skill:
+    kind: command
+    pack: auditors
+    ships: []
+    roles: []
+    retired:
+      harnesses: [claude, copilot]
+      date: 2026-12-08
+      replaced_by: "the audit roles, invoked directly"
+      reason: "overlap map DROP: dispatchers for retired auditor agents; kitt-auditors plugin retired"
+  kitt-audit-slash-command:
+    kind: command
+    pack: auditors
+    ships: []
+    roles: []
+    retired:
+      harnesses: [claude, copilot]
+      date: 2026-12-08
+      replaced_by: "the audit roles, invoked directly"
+      reason: "overlap map DROP: dispatchers for retired auditor agents; kitt-auditors plugin retired"
+  kitt-audit-subagent:
+    kind: command
+    pack: auditors
+    ships: []
+    roles: []
+    retired:
+      harnesses: [claude, copilot]
+      date: 2026-12-08
+      replaced_by: "the audit roles, invoked directly"
+      reason: "overlap map DROP: dispatchers for retired auditor agents; kitt-auditors plugin retired"
+  kitt-heal-skill:
+    kind: command
+    pack: auditors
+    ships: []
+    roles: []
+    retired:
+      harnesses: [claude, copilot]
+      date: 2026-12-08
+      replaced_by: "role skill-authoring (skill-creator's improve-an-existing-skill flow on Claude Code)"
+      reason: "overlap map REPLACE: kitt-auditors plugin retired"
+  kitt-skill-auditor:
+    kind: agent
+    pack: auditors
+    ships: []
+    roles: [skill-audit]
+    retired:
+      harnesses: [claude, copilot]
+      date: 2026-12-08
+      replaced_by: "role skill-audit -> plugin-dev@claude-plugins-official skill-reviewer (Claude Code); kitt-cross-harness-authoring (Copilot CLI)"
+      reason: "overlap map REPLACE: kitt-auditors plugin retired"
+  kitt-slash-command-auditor:
+    kind: agent
+    pack: auditors
+    ships: []
+    roles: [command-audit]
+    retired:
+      harnesses: [claude, copilot]
+      date: 2026-12-08
+      replaced_by: "role command-audit -> plugin-dev@claude-plugins-official plugin-validator (Claude Code); kitt-cross-harness-authoring (Copilot CLI)"
+      reason: "overlap map REPLACE: kitt-auditors plugin retired"
+  kitt-subagent-auditor:
+    kind: agent
+    pack: auditors
+    ships: []
+    roles: [subagent-audit]
+
+  # -- meta-authoring ----------------------------------------------
+    retired:
+      harnesses: [claude, copilot]
+      date: 2026-12-08
+      replaced_by: "role subagent-audit -> plugin-dev@claude-plugins-official plugin-validator (Claude Code); kitt-cross-harness-authoring (Copilot CLI)"
+      reason: "overlap map REPLACE: kitt-auditors plugin retired"
+  kitt-capture-skill:
+    kind: skill
+    pack: _core
+    note: "moved from meta-authoring (kitt-meta) to _core (kitt-core) on 2026-12-08, when kitt-meta was retired"
+    ships: [claude, copilot]
+    roles: [skill-capture]
+  kitt-capture:
+    kind: command
+    pack: meta-authoring
+    ships: []
+    roles: []
+    retired:
+      harnesses: [claude, copilot]
+      date: 2026-12-08
+      replaced_by: "the skills they aliased, which are slash-invocable on both harnesses"
+      reason: "overlap map DROP: Skill-tool aliases; kitt-meta plugin retired"
+  kitt-create-agent-skill:
+    kind: command
+    pack: meta-authoring
+    ships: []
+    roles: []
+    retired:
+      harnesses: [claude, copilot]
+      date: 2026-12-08
+      replaced_by: "the skills they aliased, which are slash-invocable on both harnesses"
+      reason: "overlap map DROP: Skill-tool aliases; kitt-meta plugin retired"
+  kitt-create-hook:
+    kind: command
+    pack: meta-authoring
+    ships: []
+    roles: []
+    retired:
+      harnesses: [claude, copilot]
+      date: 2026-12-08
+      replaced_by: "the skills they aliased, which are slash-invocable on both harnesses"
+      reason: "overlap map DROP: Skill-tool aliases; kitt-meta plugin retired"
+  kitt-create-meta-prompt:
+    kind: command
+    pack: meta-authoring
+    ships: []
+    roles: []
+    retired:
+      harnesses: [claude, copilot]
+      date: 2026-12-08
+      replaced_by: "the skills they aliased, which are slash-invocable on both harnesses"
+      reason: "overlap map DROP: Skill-tool aliases; kitt-meta plugin retired"
+  kitt-create-slash-command:
+    kind: command
+    pack: meta-authoring
+    ships: []
+    roles: []
+    retired:
+      harnesses: [claude, copilot]
+      date: 2026-12-08
+      replaced_by: "the skills they aliased, which are slash-invocable on both harnesses"
+      reason: "overlap map DROP: Skill-tool aliases; kitt-meta plugin retired"
+  kitt-create-subagent:
+    kind: command
+    pack: meta-authoring
+    ships: []
+    roles: []
+    retired:
+      harnesses: [claude, copilot]
+      date: 2026-12-08
+      replaced_by: "the skills they aliased, which are slash-invocable on both harnesses"
+      reason: "overlap map DROP: Skill-tool aliases; kitt-meta plugin retired"

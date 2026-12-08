@@ -1,0 +1,9 @@
+{
+  "session_id": "abc12345-0000-0000-0000-000000000000",
+  "transcript_path": "/home/user/.claude/projects/-tmp-project/abc12345.jsonl",
+  "cwd": "/tmp/project",
+  "permission_mode": "default",
+  "hook_event_name": "PreToolUse",
+  "tool_name": "Bash",
+  "tool_input": {"command": "git commit -m 'wip'", "description": "Commit"}
+}

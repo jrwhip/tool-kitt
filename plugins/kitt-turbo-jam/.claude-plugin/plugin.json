@@ -11,5 +11,13 @@
     "html",
     "turbo",
     "static"
-  ]
+  ],
+  "metadata": {
+    "kitt": {
+      "provides": [
+        "turbo-jam-stack-reference"
+      ],
+      "consumes": []
+    }
+  }
 }

@@ -80,7 +80,7 @@
 #                   When unset or empty, lifecycle logging is skipped.
 #                   Default: empty (disabled). Set to
 #                   "$WORK_DIR/PROMPT_LOG.md" to integrate with the
-#                   prompt-log-hook.py hook in meta-authoring.
+#                   prompt-log-hook.py hook in kitt-core.
 #
 # ------------------------------------------------------------------------------
 # Optional environment variables (timing)

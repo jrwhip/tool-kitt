@@ -7,8 +7,6 @@ Usage:
     kitt catalog                     # Show all available packs
     kitt help                        # Show help topics
     kitt help packs                  # Help on a specific topic
-    kitt skill-usage report          # Observed skill usage (a lower bound)
-    kitt skill-usage pin NAME        # Never mark a rare skill stale
     kitt build-plugins --out DIR     # Emit the plugin marketplace
     kitt build-plugins --out plugins --marketplace-root .   # hosted from this repo
     kitt learnings append --entry-file -   # Append a LEARNINGS entry
@@ -119,18 +117,6 @@ def build_parser() -> argparse.ArgumentParser:
         "topic", nargs="?", help="Help topic (omit for the topic index)",
     )
 
-    # Flag-free by design: the skill-usage hook shells out to
-    # ``kitt skill-usage record <source> <name>...`` and
-    # ``skill_usage_cli`` owns the positional grammar.
-    usage_parser = subparsers.add_parser(
-        "skill-usage", parents=[common], help="Skill telemetry: report, record, pin",
-    )
-    usage_parser.add_argument(
-        "args",
-        nargs="*",
-        help="report | record <source> <name>... | pin <name> | unpin <name>",
-    )
-
     build_parser_ = subparsers.add_parser(
         "build-plugins",
         parents=[common],
@@ -172,6 +158,18 @@ def build_parser() -> argparse.ArgumentParser:
         action="store_true",
         help="Emit only the Claude Code tree.",
     )
+
+    drift_parser = subparsers.add_parser(
+        "provider-drift",
+        parents=[common],
+        help=(
+            "Check roles.yaml's official providers against the live "
+            "marketplaces and CLI docs (exit 0 clean, 1 drift, 2 info)"
+        ),
+    )
+    from .provider_drift import add_arguments as _drift_arguments
+
+    _drift_arguments(drift_parser)
 
     learnings_parser = subparsers.add_parser(
         "learnings",
@@ -334,11 +332,6 @@ def main(argv: list[str] | None = None) -> int:
 
         return cmd_catalog(args.catalog)
 
-    if args.subcommand == "skill-usage":
-        from .skill_usage_cli import cmd_skill_usage
-
-        return cmd_skill_usage(args.args, _resolve_workspace(args))
-
     if args.subcommand == "help":
         from .help import get_help
 
@@ -350,6 +343,11 @@ def main(argv: list[str] | None = None) -> int:
 
     if args.subcommand == "learnings":
         return _run_learnings(args)
+
+    if args.subcommand == "provider-drift":
+        from .provider_drift import run as run_provider_drift
+
+        return run_provider_drift(args)
 
     # Run MCP server
     from .server import run_server

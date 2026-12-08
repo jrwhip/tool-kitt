@@ -1,9 +1,51 @@
 {
   "name": "kitt-core",
-  "description": "Foundation tools: mental models, debugging, todo management, planning",
+  "description": "Foundation tools: project setup, kitt.yml and AGENTS.md, requirements, handoffs, skill capture, cross-harness authoring notes, hooks for Claude Code and Copilot CLI, and the MCP server",
   "version": "1.0.0-dev.11",
   "author": {
     "name": "Jared Whipple"
   },
-  "license": "MIT"
+  "license": "MIT",
+  "metadata": {
+    "kitt": {
+      "provides": [
+        "agent-instructions-bootstrap",
+        "command-audit",
+        "command-authoring",
+        "crew-setup",
+        "git-guard-registration",
+        "handoff",
+        "hook-authoring",
+        "project-setup",
+        "prompt-log-registration",
+        "requirements-format",
+        "review-rules",
+        "skill-audit",
+        "skill-authoring",
+        "skill-capture",
+        "subagent-audit",
+        "subagent-authoring"
+      ],
+      "consumes": [
+        "agent-instructions-bootstrap",
+        "code-review",
+        "codebase-instructions",
+        "command-authoring",
+        "crew-setup",
+        "handoff",
+        "hook-authoring",
+        "project-setup",
+        "requirements-format",
+        "review-rules",
+        "skill-authoring",
+        "skill-capture",
+        "skill-usage-telemetry",
+        "subagent-authoring"
+      ],
+      "recommends": [
+        "plugin-dev@claude-plugins-official",
+        "skill-creator@claude-plugins-official"
+      ]
+    }
+  }
 }

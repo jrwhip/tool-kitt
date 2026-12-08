@@ -80,17 +80,10 @@ class TestParserShape:
         assert cli.main(["catalog", "--catalog", "/tmp/cat"]) == 0
         assert seen == ["/tmp/cat"]
 
-    def test_skill_usage_args_arrive_as_bare_positionals(
-        self, monkeypatch: pytest.MonkeyPatch
-    ):
-        """The Stop hook shells out to `kitt skill-usage record ...`."""
-        seen: list[list[str]] = []
-        monkeypatch.setattr(
-            "kitt.skill_usage_cli.cmd_skill_usage",
-            lambda args, ws: seen.append(args) or 0,
-        )
-        assert cli.main(["skill-usage", "record", "claude-skill", "kitt-doctor"]) == 0
-        assert seen == [["record", "claude-skill", "kitt-doctor"]]
+    def test_retired_skill_usage_subcommand_is_gone(self):
+        """Skill telemetry moved to Claude Code's built-in /skill-doctor."""
+        with pytest.raises(SystemExit):
+            cli.main(["skill-usage", "report"])
 
     def test_help_topic_is_optional(self, monkeypatch: pytest.MonkeyPatch):
         seen: list[str | None] = []

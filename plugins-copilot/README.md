@@ -13,16 +13,15 @@ copilot plugin install kitt-core@kitt-marketplace
 ```
 
 Install `kitt-core` first: it carries the MCP server every other pack's
-skills call. KITT commands ship as Agent Skills, so `/kitt-debug` and
-friends are invoked by the same names as on Claude Code.
+skills call. KITT skills keep their names, so `/kitt-doctor` and
+friends are invoked the same way as on Claude Code; any convertible
+command ships as an Agent Skill of the same name.
 
 | Plugin | What it ships |
 |--------|---------------|
-| `kitt-core` | Foundation tools: mental models, debugging, todo management, planning |
+| `kitt-core` | Foundation tools: project setup, kitt.yml and AGENTS.md, requirements, handoffs, skill capture, cross-harness authoring notes, hooks for Claude Code and Copilot CLI, and the MCP server |
 | `kitt-angular` | Angular development: component patterns, testing, code review |
-| `kitt-auditors` | Skill, command, and subagent quality auditors |
 | `kitt-crew` | Universal four-role agent crew (scout, coder, tester, auditor): one REQ per run, API contract declared up front (OpenAPI, GraphQL, or none), spec-files-as-authority, coverage-gated. For any disciplined dev project (net-new, ongoing iteration, blocker fix, or frontend handoff). |
-| `kitt-meta` | Tools for creating new commands, skills, agents, and hooks, plus capturing hard-won knowledge as reusable skills |
 | `kitt-python` | Python development: FastAPI, AI integrations (Bedrock, Vertex, Pinecone), testing, packaging |
 | `kitt-turbo-jam` | Turbo JAM static sites: plain HTML, CSS, and ES modules with Hotwire Turbo, Playwright page tests, optional Sveltia CMS whose one dependency-free deploy script is the only build step |
 
@@ -31,13 +30,19 @@ friends are invoked by the same names as on Claude Code.
 `kitt-core` runs its MCP server through [uv](https://docs.astral.sh/uv/),
 exactly as the Claude Code plugin does.
 
+## Hooks
+
+`kitt-core` ships KITT's hooks (`hooks/`) for Copilot CLI too. They are
+inert until registered per project: run the `/kitt-configure-*` skills
+(`kitt-configure-git-guard`, `kitt-configure-prompt-log`,
+`kitt-configure-capture-skill-hook`, `kitt-configure-token-usage-hook`),
+which write `.github/hooks/kitt-<hook>.json`. Token usage is partial on
+Copilot (per-tool calls and result sizes only; Copilot's hook payloads
+carry no token counts). See `hooks/README.md` in `kitt-core`.
+
 ## Not shipped for Copilot
 
 These catalog components are Claude Code-specific (see the tier-3
 reasons in `conversion_manifest.py`):
 
-- `command:kitt-configure-capture-skill-hook`
-- `command:kitt-configure-git-guard`
-- `command:kitt-configure-prompt-log`
-- `command:kitt-configure-skill-usage-hook`
-- `command:kitt-configure-token-usage-hook`
+- (none)

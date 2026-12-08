@@ -12,9 +12,17 @@ apart from the event name, the config file, and the entry shape: all three
 are now declared in the manifest and rendered by ``kitt.hook_manifest``.
 
 Usage:
-  python3 configure_hook.py --hook NAME --cli claude \
-      [--project-root PATH] [--dry-run]
+  python3 configure_hook.py --hook NAME --harness {claude,copilot} \
+      [--scope {project,user}] [--project-root PATH] [--dry-run]
   python3 configure_hook.py --list
+
+``--cli`` is accepted as an alias of ``--harness``. Where each harness
+keeps the registration:
+
+  claude,  project  <root>/.claude/settings.json
+  claude,  user     ~/.claude/settings.json
+  copilot, project  <root>/.github/hooks/kitt-<hook>.json
+  copilot, user     ~/.copilot/hooks/kitt-<hook>.json ($COPILOT_HOME honored)
 
 Default project root is the current working directory. Hook manifests are
 read from the ``hooks/`` directory beside this script's pack.
@@ -66,9 +74,17 @@ def main() -> int:
     )
     parser.add_argument("--hook", help="Hook name as declared in its HOOK.yaml.")
     parser.add_argument(
+        "--harness",
         "--cli",
+        dest="cli",
         choices=("claude", "copilot"),
-        help="Which CLI to register the hook for.",
+        help="Which harness to register the hook for (alias: --cli).",
+    )
+    parser.add_argument(
+        "--scope",
+        choices=("project", "user"),
+        default="project",
+        help="Register in the project (default) or for the current user.",
     )
     parser.add_argument(
         "--project-root",
@@ -91,7 +107,7 @@ def main() -> int:
     if args.list:
         return _list_hooks()
     if not args.hook or not args.cli:
-        parser.error("--hook and --cli are required (or use --list)")
+        parser.error("--hook and --harness are required (or use --list)")
 
     project_root = args.project_root.resolve()
     if not project_root.is_dir():
@@ -107,6 +123,7 @@ def main() -> int:
     print(f"  Configure hook: {spec.name} ({args.cli})")
     print("=" * 60)
     print(f"  Project root : {project_root}")
+    print(f"  Scope        : {args.scope}")
     print(f"  Event        : {target.event}")
     print(f"  Handler      : {target.handler}")
     if args.dry_run:
@@ -115,7 +132,7 @@ def main() -> int:
 
     try:
         result, config_path = register_hook(
-            spec, args.cli, project_root, dry_run=args.dry_run
+            spec, args.cli, project_root, dry_run=args.dry_run, scope=args.scope
         )
     except HookManifestError as e:
         sys.exit(f"ERROR: {e}")
@@ -125,6 +142,8 @@ def main() -> int:
     print()
     if not args.dry_run and args.cli == "claude":
         print("  Restart Claude Code for the hook to take effect.")
+    elif not args.dry_run:
+        print("  Restart Copilot CLI: hook files are loaded when it starts.")
     print("=" * 60)
     return 0
 

@@ -10,5 +10,17 @@
     "crew",
     "workflow",
     "audit"
-  ]
+  ],
+  "metadata": {
+    "kitt": {
+      "provides": [],
+      "consumes": [
+        "crew-setup",
+        "git-guard-registration",
+        "project-setup",
+        "prompt-log-registration",
+        "requirements-format"
+      ]
+    }
+  }
 }

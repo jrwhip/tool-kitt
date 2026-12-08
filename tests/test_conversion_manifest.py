@@ -25,20 +25,25 @@ def _catalog_command_names() -> set[str]:
 
 
 class TestGetTier:
-    def test_tier1_command(self):
-        assert get_tier("kitt-debug", "command") == 1
-
-    def test_tier2_command(self):
-        assert get_tier("kitt-check-todos", "command") == 2
+    def test_retired_commands_are_untiered(self):
+        """The generic tier-1/2 commands were retired on 2026-12-08; a
+        retired name defaults to tier 3 (skipped) rather than lingering
+        in a table."""
+        assert COMMAND_TIERS["tier1"] == []
+        assert COMMAND_TIERS["tier2"] == []
+        assert get_tier("kitt-debug", "command") == 3
 
     def test_tier3_command(self):
-        assert get_tier("kitt-create-hook", "command") == 3
+        assert get_tier("kitt-configure-git-guard", "command") == 3
 
     def test_unknown_defaults_to_tier3(self):
         assert get_tier("nonexistent-command", "command") == 3
 
     def test_tier1_agent(self):
-        assert get_tier("kitt-architect", "agent") == 1
+        assert get_tier("kitt-crew-scout", "agent") == 1
+
+    def test_vendored_copilot_only_agent_is_tier1(self):
+        assert get_tier("code-simplifier", "agent") == 1
 
     def test_tier2_agent(self):
         assert get_tier("kitt-angular-perfectionist-reviewer", "agent") == 2
@@ -53,14 +58,13 @@ class TestGetTier:
 
 
 class TestGetConvertible:
-    def test_commands_include_tier1_and_tier2(self):
+    def test_commands_are_tier1_plus_tier2(self):
         commands = get_convertible_commands()
-        assert "kitt-debug" in commands
-        assert "kitt-check-todos" in commands
+        assert commands == list(COMMAND_TIERS["tier1"]) + list(COMMAND_TIERS["tier2"])
 
     def test_commands_exclude_tier3(self):
         commands = get_convertible_commands()
-        assert "kitt-create-hook" not in commands
+        assert "kitt-configure-git-guard" not in commands
 
     def test_catalog_has_no_command_skill_name_collisions(self):
         commands = {
@@ -105,7 +109,7 @@ class TestManifestMatchesCatalog:
     def test_every_catalog_agent_is_classified(self):
         """Same failure mode as commands: an unlisted agent defaults to
         tier 3 and silently drops out of the Copilot plugin tree."""
-        catalog_agents = {p.stem for p in CATALOG_DIR.glob("*/agents/kitt-*.md")}
+        catalog_agents = {p.stem for p in CATALOG_DIR.glob("*/agents/*.md")}
         classified = (
             set(AGENT_TIERS["tier1"])
             | set(AGENT_TIERS["tier2"])
@@ -119,12 +123,13 @@ class TestManifestMatchesCatalog:
         matches nothing, so the names are listed literally and pinned
         here against the catalog."""
         assert EXPLICIT_INVOCATION_ONLY_COMMANDS - _catalog_command_names() == set()
-        assert "kitt-consider" in EXPLICIT_INVOCATION_ONLY_COMMANDS
-        assert "kitt-realign" in EXPLICIT_INVOCATION_ONLY_COMMANDS
+        # The two operator-only commands were retired on 2026-12-08; the
+        # wrappers (none today) stay in the set by construction.
+        assert set(SKILL_WRAPPER_COMMANDS) <= EXPLICIT_INVOCATION_ONLY_COMMANDS
 
     def test_agents_include_tier1_and_tier2(self):
         agents = get_convertible_agents()
-        assert "kitt-architect" in agents
+        assert "code-simplifier" in agents
         assert "kitt-angular-perfectionist-reviewer" in agents
 
     def test_crew_agents_are_tier1(self):
@@ -168,9 +173,9 @@ class TestPerCliConvertibility:
             assert is_convertible(name, "command", cli="gemini") is False, name
 
     def test_tier1_convertible_for_every_cli(self):
-        assert is_convertible("kitt-debug", "command") is True
-        assert is_convertible("kitt-debug", "command", cli="copilot") is True
-        assert is_convertible("kitt-debug", "command", cli="gemini") is True
+        assert is_convertible("kitt-crew-scout", "agent") is True
+        assert is_convertible("kitt-crew-scout", "agent", cli="copilot") is True
+        assert is_convertible("kitt-crew-scout", "agent", cli="gemini") is True
 
     def test_unknown_names_not_convertible_anywhere(self):
         assert is_convertible("nonexistent", "command", cli="copilot") is False

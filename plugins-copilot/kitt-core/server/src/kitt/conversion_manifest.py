@@ -22,105 +22,50 @@ ResourceType: TypeAlias = Literal["command", "agent"]
 
 # Commands by tier (all use kitt- prefix)
 COMMAND_TIERS: dict[str, list[str] | dict[str, str]] = {
-    "tier1": [
-        # Mental models. The 12 per-framework commands collapsed into one
-        # argument-routed command in P2; the frameworks themselves are in
-        # its `<frameworks>` block, not in 12 files.
-        "kitt-consider",
-        # Other generic commands
-        "kitt-audit-skill",
-        "kitt-audit-slash-command",
-        "kitt-audit-subagent",
-        "kitt-create-plan",
-        "kitt-create-slash-command",
-        "kitt-debug",
-        "kitt-heal-skill",
-        "kitt-run-plan",
-        # Now convertible via MCP tools
-        "kitt-add-to-todos",
-        # Alignment/intervention
-        "kitt-realign",
-    ],
-    "tier2": [
-        # Path references only - need replacement
-        "kitt-check-todos",
-    ],
+    "tier1": [],
+    "tier2": [],
     "tier3": {
-        # Skill-tool wrappers: the body is a one-line ``Skill(...)``
-        # invocation, meaningless on CLIs without Claude's Skill tool.
-        # Copilot gets these back via CLI_EXTRA_CONVERTIBLE_COMMANDS +
-        # SKILL_WRAPPER_COMMANDS (the invocation is rewritten to the
-        # native /skill-name form).
-        "kitt-create-agent-skill": (
-            "wraps Claude's Skill tool (Skill(kitt-create-agent-skills)); "
-            "rewritten to native /skill-name form for Copilot only"
-        ),
-        "kitt-create-hook": (
-            "wraps Claude's Skill tool (Skill(kitt-create-hooks)); "
-            "rewritten to native /skill-name form for Copilot only"
-        ),
-        "kitt-create-meta-prompt": (
-            "wraps Claude's Skill tool (Skill(kitt-create-meta-prompts)); "
-            "rewritten to native /skill-name form for Copilot only"
-        ),
-        "kitt-create-subagent": (
-            "wraps Claude's Skill tool (Skill(kitt-create-subagents)); "
-            "rewritten to native /skill-name form for Copilot only"
-        ),
-        "kitt-capture": (
-            "wraps Claude's Skill tool (Skill(kitt-capture-skill)); "
-            "rewritten to native /skill-name form for Copilot only"
-        ),
-        # Claude-CLI-specific hook configurators: their whole purpose is
-        # to write hooks into `.claude/settings.json` for Claude Code.
-        # Converting them would either apply path replacements that
-        # corrupt the literal `.claude/settings.json` instructions or
-        # ship instructions for a hook mechanism the target CLI does not
-        # have. Expressed here explicitly rather than by omission.
+        # Hook configurators. Tier 3 for the generic (Gemini) conversion:
+        # their bodies are harness-specific registration instructions, and
+        # Gemini has no kitt hook support. They DO convert for Copilot CLI
+        # (see HOOK_CONFIGURE_COMMANDS below): each body carries
+        # `{{harness:...}}` blocks with the Claude Code and the Copilot
+        # instructions, and the configure scripts take `--harness copilot`.
         "kitt-configure-capture-skill-hook": (
-            "Claude Code-specific: registers a Stop hook in "
-            ".claude/settings.json; path replacement would corrupt the "
-            "literal .claude/ paths it must keep"
+            "hook configurator: registers into .claude/settings.json "
+            "(Claude Code) or .github/hooks/ (Copilot CLI); no Gemini hook "
+            "support"
         ),
         "kitt-configure-git-guard": (
-            "Claude Code-specific: registers a PreToolUse hook in "
-            ".claude/settings.json; path replacement would corrupt the "
-            "literal .claude/ paths it must keep"
+            "hook configurator: registers into .claude/settings.json "
+            "(Claude Code) or .github/hooks/ (Copilot CLI); no Gemini hook "
+            "support"
         ),
         "kitt-configure-prompt-log": (
-            "Claude Code-specific: registers a Stop hook in "
-            ".claude/settings.json; path replacement would corrupt the "
-            "literal .claude/ paths it must keep"
-        ),
-        "kitt-configure-skill-usage-hook": (
-            "Claude Code-specific: registers a Stop hook in "
-            ".claude/settings.json, and the hook it registers parses "
-            "Claude Code's own transcript shape; neither the wiring nor "
-            "the parser transfers to another CLI"
+            "hook configurator: registers into .claude/settings.json "
+            "(Claude Code) or .github/hooks/ (Copilot CLI); no Gemini hook "
+            "support"
         ),
         "kitt-configure-token-usage-hook": (
-            "Claude Code-specific: registers a Stop hook in "
-            ".claude/settings.json, and the hook it registers joins "
-            "Claude Code's per-turn usage objects to its tool_use/"
-            "tool_result transcript blocks; neither the wiring nor the "
-            "parser transfers to another CLI"
+            "hook configurator: registers into .claude/settings.json "
+            "(Claude Code) or .github/hooks/ (Copilot CLI); no Gemini hook "
+            "support"
         ),
     },
 }
+"""Every live command is a tier-3 hook configurator today (convertible
+for Copilot via :data:`CLI_EXTRA_CONVERTIBLE_COMMANDS`). The generic
+tier-1/tier-2 commands (todos, planning, debugging, mental models,
+auditor dispatchers) and the Skill-tool wrapper aliases were retired on
+2026-12-08 (see catalog/artifacts.yaml); the tiers stay so a new
+command lands in one."""
 
-# Agents by tier (all use kitt- prefix)
+# Agents by tier (kitt- prefix, except vendored third-party agents)
 AGENT_TIERS: dict[str, list[str] | dict[str, str]] = {
     "tier1": [
-        # Generic agents
-        "kitt-architect",
-        "kitt-code-auditor",
-        "kitt-code-reviewer",
-        "kitt-mentor",
-        "kitt-refactor",
-        # Auditors - work via file reading, convertible
-        "kitt-skill-auditor",
-        "kitt-slash-command-auditor",
-        "kitt-subagent-auditor",
+        # Vendored (Apache-2.0, modified) for Copilot CLI only, which has
+        # no /simplify; the ledger ships it to copilot and not to claude.
+        "code-simplifier",
         # Crew pack: convertible across all CLIs. The four role
         # agents are terminal workers (no subagent dispatch from
         # within); the orchestrator and evaluator dispatch other
@@ -142,20 +87,13 @@ AGENT_TIERS: dict[str, list[str] | dict[str, str]] = {
     ],
     "tier2": [
         # Path references only (skill reference files under
-        # `skills/...` or `.ai-cli/shared/skills/...`)
+        # `skills/...` or `.ai-cli/shared/skills/...`). Every name here
+        # must be a catalog agent: tests/test_roles.py (T9) holds this
+        # table against catalog/artifacts.yaml.
         "kitt-angular-perfectionist-reviewer",
         "kitt-angular-architect",
-        "kitt-java-architect",
         "kitt-python-architect",
-        "kitt-ios-architect",
-        "kitt-accessibility-architect",
-        "kitt-accessibility-perfectionist-reviewer",
-        "kitt-java-perfectionist-reviewer",
         "kitt-python-perfectionist-reviewer",
-        "kitt-security-architect",
-        "kitt-security-perfectionist-reviewer",
-        "kitt-vanilla-web-architect",
-        "kitt-vanilla-web-perfectionist-reviewer",
         "kitt-turbo-jam-architect",
         "kitt-turbo-jam-perfectionist-reviewer",
     ],
@@ -164,49 +102,41 @@ AGENT_TIERS: dict[str, list[str] | dict[str, str]] = {
     },
 }
 
-# Skill-tool wrapper commands: command name -> the skill it wraps plus a
-# Copilot-appropriate description. On Claude these bodies call the Skill
-# tool; on Copilot the skill is installed natively under
-# ~/.copilot/skills/, so ``to_copilot_skill`` rewrites the body to
-# invoke ``/<skill-name>`` directly. The descriptions are overridden
-# here (not carried from the command frontmatter) because the originals
-# name Claude Code / Claude-to-Claude pipelines, which must not leak
-# into generated Copilot skills. Data-driven so adding a wrapper is one
-# entry here plus its tier-3 reason above.
-SKILL_WRAPPER_COMMANDS: dict[str, dict[str, str]] = {
-    "kitt-create-agent-skill": {
-        "skill": "kitt-create-agent-skills",
-        "description": (
-            "Create or edit Agent Skills with expert guidance on structure "
-            "and best practices"
-        ),
-    },
-    "kitt-create-hook": {
-        "skill": "kitt-create-hooks",
-        "description": (
-            "Invoke the create-hooks skill for expert guidance on hook "
-            "development"
-        ),
-    },
-    "kitt-create-meta-prompt": {
-        "skill": "kitt-create-meta-prompts",
-        "description": (
-            "Create optimized prompts for agent-to-agent pipelines "
-            "(research -> plan -> implement)"
-        ),
-    },
-    "kitt-create-subagent": {
-        "skill": "kitt-create-subagents",
-        "description": "Create specialized subagents with expert guidance",
-    },
-    "kitt-capture": {
-        "skill": "kitt-capture-skill",
-        "description": (
-            "Capture hard-won knowledge from this session as a reusable "
-            "skill (project-scoped or user-level)"
-        ),
-    },
-}
+# Skill-tool wrapper commands: command name -> the ROLE it wraps (see
+# catalog/roles.yaml) plus a Copilot-appropriate description. On Claude
+# these bodies call the Skill tool with ``{{role:<role>|ref:skill}}``; on
+# Copilot the role's provider ships as a native skill, so
+# ``to_copilot_skill`` rewrites the body to invoke
+# ``{{role:<role>|invoke}}`` directly. Naming the role rather than the
+# skill means a provider swap in roles.yaml retargets both harnesses.
+# Each entry is ``{"role": ..., "description": ...}``; the description
+# overrides the command's own frontmatter so Claude-specific wording does
+# not leak into generated Copilot skills. Adding a wrapper is one entry
+# here plus its tier-3 reason above.
+#
+# Empty since 2026-12-08: the five meta-authoring aliases were retired
+# with the kitt-meta plugin. Skills are slash-invocable on both harnesses,
+# so an alias command adds a second trigger surface and nothing else.
+SKILL_WRAPPER_COMMANDS: dict[str, dict[str, str]] = {}
+
+# Hook configurator commands. They ship to Copilot CLI as generated
+# skills. Their bodies select per-harness instructions with
+# ``{{harness:claude}}`` / ``{{harness:copilot}}`` blocks, so the generic
+# Copilot path rewrite is NOT applied to them: the Copilot block already
+# names Copilot's own paths, and a sentence that must say
+# ``.claude/settings.json`` (Copilot reads it too) would otherwise be
+# corrupted into ``.github/settings.json``.
+HOOK_CONFIGURE_COMMANDS: frozenset[str] = frozenset(
+    {
+        "kitt-configure-capture-skill-hook",
+        "kitt-configure-git-guard",
+        "kitt-configure-prompt-log",
+        "kitt-configure-token-usage-hook",
+    }
+)
+
+NO_PATH_REWRITE_COMMANDS: frozenset[str] = HOOK_CONFIGURE_COMMANDS
+"""Commands converted for Copilot without :func:`apply_path_replacements`."""
 
 # Tier-3 commands that ARE convertible for a specific CLI, with the
 # conversion handled by that CLI's converter (Copilot: skill-wrapper
@@ -214,29 +144,25 @@ SKILL_WRAPPER_COMMANDS: dict[str, dict[str, str]] = {
 # cli="copilot")`` consults this; the default (no ``cli``) preserves
 # the original Gemini behavior of skipping all tier 3.
 CLI_EXTRA_CONVERTIBLE_COMMANDS: dict[str, frozenset[str]] = {
-    "copilot": frozenset(SKILL_WRAPPER_COMMANDS),
+    "copilot": frozenset(SKILL_WRAPPER_COMMANDS) | HOOK_CONFIGURE_COMMANDS,
 }
 
 # Commands installed as generated Copilot skills that should NOT be
 # auto-selected by the model (``disable-model-invocation: true``).
 # The rule: a command-skill is explicit-invocation-only when its value
 # comes from the operator deliberately choosing it, not from topical
-# relevance --
-#   - kitt-consider is a lens the operator applies on demand; auto-
-#     selection would inject a decision framework the operator did not
-#     ask for into unrelated conversations;
-#   - kitt-realign is a frustration-reset the *operator* triggers; a
-#     model deciding to "realign" itself defeats the point;
-#   - the skill wrappers are aliases for skills that already carry
-#     their own auto-selection descriptions; letting both auto-select
-#     would double-register the same trigger surface.
-#
-# Listed by name rather than derived from a prefix: the 12
-# kitt-consider-* commands collapsed into one, so a prefix rule would
-# now match nothing and silently stop marking anything.
-EXPLICIT_INVOCATION_ONLY_COMMANDS: frozenset[str] = frozenset(
-    {"kitt-consider", "kitt-realign"}
-) | frozenset(SKILL_WRAPPER_COMMANDS)
+# relevance (an on-demand lens, an operator-triggered reset), and the
+# skill wrappers, which alias skills that already carry their own
+# auto-selection descriptions. Listed by name rather than derived from a
+# prefix, so a rename cannot silently stop marking anything. The two
+# operator-only commands (a decision-framework lens and a frustration
+# reset) were retired on 2026-12-08.
+EXPLICIT_INVOCATION_ONLY_COMMANDS: frozenset[str] = (
+    frozenset(SKILL_WRAPPER_COMMANDS) | HOOK_CONFIGURE_COMMANDS
+)
+"""The hook configurators are here because registering a hook is an
+operator decision (it changes what every later session does), never a
+topical match the model should act on by itself."""
 
 # Path replacements per CLI
 PATH_REPLACEMENTS: dict[str, list[tuple[str, str]]] = {

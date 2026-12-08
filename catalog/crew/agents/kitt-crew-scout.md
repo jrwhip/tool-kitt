@@ -27,7 +27,7 @@ The orchestrator passes `mode` explicitly; you never self-select it.
 
 ## Inputs
 
-1. `kitt.yml` path (read first; it is the authoritative source for every path you use). Missing: stop; tell the operator to run `/kitt-create-yml` (worked example: `mcp__kitt__get_pack_template`, `pack="crew"`, `name="kitt.example.yml"`; schema: same tool, `name="kitt-yml-schema.md"`).
+1. `kitt.yml` path (read first; it is the authoritative source for every path you use). Missing: stop; tell the operator to run `{{role:crew-setup|invoke}}` (worked example: `mcp__kitt__get_pack_template`, `pack="crew"`, `name="kitt.example.yml"`; schema: same tool, `name="kitt-yml-schema.md"`).
 2. `mode` (`gap_analysis` or `deep_analysis`; see Modes). Missing: stop and report — do not guess.
 3. Target REQ ID and fresh REQ body.
 4. Session structural context (from the tracking document, or supplied by the orchestrator); write new context verbatim into the requirements document's Migration Context section.
