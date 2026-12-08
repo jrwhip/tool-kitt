@@ -13,10 +13,10 @@
   ],
   "metadata": {
     "kitt": {
-      "provides": [
+      "provides": [],
+      "consumes": [
         "angular-framework-reference"
-      ],
-      "consumes": []
+      ]
     }
   }
 }

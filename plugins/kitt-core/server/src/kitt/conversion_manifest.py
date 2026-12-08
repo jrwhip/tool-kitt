@@ -22,55 +22,9 @@ ResourceType: TypeAlias = Literal["command", "agent"]
 
 # Commands by tier (all use kitt- prefix)
 COMMAND_TIERS: dict[str, list[str] | dict[str, str]] = {
-    "tier1": [
-        # Mental models. The 12 per-framework commands collapsed into one
-        # argument-routed command in P2; the frameworks themselves are in
-        # its `<frameworks>` block, not in 12 files.
-        "kitt-consider",
-        # Other generic commands
-        "kitt-audit-skill",
-        "kitt-audit-slash-command",
-        "kitt-audit-subagent",
-        "kitt-create-plan",
-        "kitt-create-slash-command",
-        "kitt-debug",
-        "kitt-heal-skill",
-        "kitt-run-plan",
-        # Now convertible via MCP tools
-        "kitt-add-to-todos",
-        # Alignment/intervention
-        "kitt-realign",
-    ],
-    "tier2": [
-        # Path references only - need replacement
-        "kitt-check-todos",
-    ],
+    "tier1": [],
+    "tier2": [],
     "tier3": {
-        # Skill-tool wrappers: the body is a one-line ``Skill(...)``
-        # invocation, meaningless on CLIs without Claude's Skill tool.
-        # Copilot gets these back via CLI_EXTRA_CONVERTIBLE_COMMANDS +
-        # SKILL_WRAPPER_COMMANDS (the invocation is rewritten to the
-        # native /skill-name form).
-        "kitt-create-agent-skill": (
-            "wraps Claude's Skill tool (Skill(kitt-create-agent-skills)); "
-            "rewritten to native /skill-name form for Copilot only"
-        ),
-        "kitt-create-hook": (
-            "wraps Claude's Skill tool (Skill(kitt-create-hooks)); "
-            "rewritten to native /skill-name form for Copilot only"
-        ),
-        "kitt-create-meta-prompt": (
-            "wraps Claude's Skill tool (Skill(kitt-create-meta-prompts)); "
-            "rewritten to native /skill-name form for Copilot only"
-        ),
-        "kitt-create-subagent": (
-            "wraps Claude's Skill tool (Skill(kitt-create-subagents)); "
-            "rewritten to native /skill-name form for Copilot only"
-        ),
-        "kitt-capture": (
-            "wraps Claude's Skill tool (Skill(kitt-capture-skill)); "
-            "rewritten to native /skill-name form for Copilot only"
-        ),
         # Claude-CLI-specific hook configurators: their whole purpose is
         # to write hooks into `.claude/settings.json` for Claude Code.
         # Converting them would either apply path replacements that
@@ -92,12 +46,6 @@ COMMAND_TIERS: dict[str, list[str] | dict[str, str]] = {
             ".claude/settings.json; path replacement would corrupt the "
             "literal .claude/ paths it must keep"
         ),
-        "kitt-configure-skill-usage-hook": (
-            "Claude Code-specific: registers a Stop hook in "
-            ".claude/settings.json, and the hook it registers parses "
-            "Claude Code's own transcript shape; neither the wiring nor "
-            "the parser transfers to another CLI"
-        ),
         "kitt-configure-token-usage-hook": (
             "Claude Code-specific: registers a Stop hook in "
             ".claude/settings.json, and the hook it registers joins "
@@ -107,20 +55,18 @@ COMMAND_TIERS: dict[str, list[str] | dict[str, str]] = {
         ),
     },
 }
+"""Every live command is a tier-3 hook configurator today. The generic
+tier-1/tier-2 commands (todos, planning, debugging, mental models,
+auditor dispatchers) and the Skill-tool wrapper aliases were retired on
+2026-12-08 (see catalog/artifacts.yaml); the tiers stay so a new
+command lands in one."""
 
-# Agents by tier (all use kitt- prefix)
+# Agents by tier (kitt- prefix, except vendored third-party agents)
 AGENT_TIERS: dict[str, list[str] | dict[str, str]] = {
     "tier1": [
-        # Generic agents
-        "kitt-architect",
-        "kitt-code-auditor",
-        "kitt-code-reviewer",
-        "kitt-mentor",
-        "kitt-refactor",
-        # Auditors - work via file reading, convertible
-        "kitt-skill-auditor",
-        "kitt-slash-command-auditor",
-        "kitt-subagent-auditor",
+        # Vendored (Apache-2.0, modified) for Copilot CLI only, which has
+        # no /simplify; the ledger ships it to copilot and not to claude.
+        "code-simplifier",
         # Crew pack: convertible across all CLIs. The four role
         # agents are terminal workers (no subagent dispatch from
         # within); the orchestrator and evaluator dispatch other
@@ -164,45 +110,15 @@ AGENT_TIERS: dict[str, list[str] | dict[str, str]] = {
 # ``to_copilot_skill`` rewrites the body to invoke
 # ``{{role:<role>|invoke}}`` directly. Naming the role rather than the
 # skill means a provider swap in roles.yaml retargets both harnesses.
-# The descriptions are overridden here (not carried from the command
-# frontmatter) because the originals
-# name Claude Code / Claude-to-Claude pipelines, which must not leak
-# into generated Copilot skills. Data-driven so adding a wrapper is one
-# entry here plus its tier-3 reason above.
-SKILL_WRAPPER_COMMANDS: dict[str, dict[str, str]] = {
-    "kitt-create-agent-skill": {
-        "role": "skill-authoring",
-        "description": (
-            "Create or edit Agent Skills with expert guidance on structure "
-            "and best practices"
-        ),
-    },
-    "kitt-create-hook": {
-        "role": "hook-authoring",
-        "description": (
-            "Expert guidance on designing, configuring and debugging "
-            "lifecycle hooks"
-        ),
-    },
-    "kitt-create-meta-prompt": {
-        "role": "meta-prompt-authoring",
-        "description": (
-            "Create optimized prompts for agent-to-agent pipelines "
-            "(research -> plan -> implement)"
-        ),
-    },
-    "kitt-create-subagent": {
-        "role": "subagent-authoring",
-        "description": "Create specialized subagents with expert guidance",
-    },
-    "kitt-capture": {
-        "role": "skill-capture",
-        "description": (
-            "Capture hard-won knowledge from this session as a reusable "
-            "skill (project-scoped or user-level)"
-        ),
-    },
-}
+# Each entry is ``{"role": ..., "description": ...}``; the description
+# overrides the command's own frontmatter so Claude-specific wording does
+# not leak into generated Copilot skills. Adding a wrapper is one entry
+# here plus its tier-3 reason above.
+#
+# Empty since 2026-12-08: the five meta-authoring aliases were retired
+# with the kitt-meta plugin. Skills are slash-invocable on both harnesses,
+# so an alias command adds a second trigger surface and nothing else.
+SKILL_WRAPPER_COMMANDS: dict[str, dict[str, str]] = {}
 
 # Tier-3 commands that ARE convertible for a specific CLI, with the
 # conversion handled by that CLI's converter (Copilot: skill-wrapper
@@ -217,22 +133,13 @@ CLI_EXTRA_CONVERTIBLE_COMMANDS: dict[str, frozenset[str]] = {
 # auto-selected by the model (``disable-model-invocation: true``).
 # The rule: a command-skill is explicit-invocation-only when its value
 # comes from the operator deliberately choosing it, not from topical
-# relevance --
-#   - kitt-consider is a lens the operator applies on demand; auto-
-#     selection would inject a decision framework the operator did not
-#     ask for into unrelated conversations;
-#   - kitt-realign is a frustration-reset the *operator* triggers; a
-#     model deciding to "realign" itself defeats the point;
-#   - the skill wrappers are aliases for skills that already carry
-#     their own auto-selection descriptions; letting both auto-select
-#     would double-register the same trigger surface.
-#
-# Listed by name rather than derived from a prefix: the 12
-# kitt-consider-* commands collapsed into one, so a prefix rule would
-# now match nothing and silently stop marking anything.
-EXPLICIT_INVOCATION_ONLY_COMMANDS: frozenset[str] = frozenset(
-    {"kitt-consider", "kitt-realign"}
-) | frozenset(SKILL_WRAPPER_COMMANDS)
+# relevance (an on-demand lens, an operator-triggered reset), and the
+# skill wrappers, which alias skills that already carry their own
+# auto-selection descriptions. Listed by name rather than derived from a
+# prefix, so a rename cannot silently stop marking anything. The two
+# operator-only commands (a decision-framework lens and a frustration
+# reset) were retired on 2026-12-08.
+EXPLICIT_INVOCATION_ONLY_COMMANDS: frozenset[str] = frozenset(SKILL_WRAPPER_COMMANDS)
 
 # Path replacements per CLI
 PATH_REPLACEMENTS: dict[str, list[tuple[str, str]]] = {

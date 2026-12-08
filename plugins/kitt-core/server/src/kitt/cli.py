@@ -7,8 +7,6 @@ Usage:
     kitt catalog                     # Show all available packs
     kitt help                        # Show help topics
     kitt help packs                  # Help on a specific topic
-    kitt skill-usage report          # Observed skill usage (a lower bound)
-    kitt skill-usage pin NAME        # Never mark a rare skill stale
     kitt build-plugins --out DIR     # Emit the plugin marketplace
     kitt build-plugins --out plugins --marketplace-root .   # hosted from this repo
     kitt learnings append --entry-file -   # Append a LEARNINGS entry
@@ -117,18 +115,6 @@ def build_parser() -> argparse.ArgumentParser:
     )
     help_parser.add_argument(
         "topic", nargs="?", help="Help topic (omit for the topic index)",
-    )
-
-    # Flag-free by design: the skill-usage hook shells out to
-    # ``kitt skill-usage record <source> <name>...`` and
-    # ``skill_usage_cli`` owns the positional grammar.
-    usage_parser = subparsers.add_parser(
-        "skill-usage", parents=[common], help="Skill telemetry: report, record, pin",
-    )
-    usage_parser.add_argument(
-        "args",
-        nargs="*",
-        help="report | record <source> <name>... | pin <name> | unpin <name>",
     )
 
     build_parser_ = subparsers.add_parser(
@@ -333,11 +319,6 @@ def main(argv: list[str] | None = None) -> int:
         from .manager import cmd_catalog
 
         return cmd_catalog(args.catalog)
-
-    if args.subcommand == "skill-usage":
-        from .skill_usage_cli import cmd_skill_usage
-
-        return cmd_skill_usage(args.args, _resolve_workspace(args))
 
     if args.subcommand == "help":
         from .help import get_help

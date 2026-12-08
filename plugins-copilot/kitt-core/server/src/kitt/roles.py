@@ -1,8 +1,8 @@
 """Role registry: who fills each job a kitt artifact hands off to.
 
 Catalog prose that hands work to another artifact names a *role*, not
-the artifact: ``{{role:skill-authoring}}`` instead of
-``kitt-create-agent-skills``. The build resolves every token per
+the artifact: ``{{role:handoff}}`` instead of ``kitt-whats-next``.
+The build resolves every token per
 harness (Claude Code, GitHub Copilot CLI) at the same points it already
 rewrites ``mcp__kitt__`` tool names, so swapping a role's provider
 (a kitt artifact today, an official plugin or a built-in tomorrow) is
@@ -30,9 +30,9 @@ Token grammar: ``{{role:<id>}}`` or ``{{role:<id>|<form>}}``. Only the
 templates use ``{{FEEDBACK_DATA}}`` and the like) pass through
 untouched. Forms:
 
-- (none): the display phrase, Markdown-formatted: ``kitt-debug-like-
-  expert`` in backticks, ``/code-review`` in backticks, or docs text.
-- ``invoke``: what a user types, e.g. ``/kitt-run-plan`` or ``/review``.
+- (none): the display phrase, Markdown-formatted: ``kitt-whats-next``
+  in backticks, ``/code-review`` in backticks, or docs text.
+- ``invoke``: what a user types, e.g. ``/kitt-doctor`` or ``/review``.
 - ``ref``: the bare identifier of the primary (skill, command, or agent
   dispatch name).
 - ``ref:skill``: the identifier for ``Skill(...)``; the primary must be
@@ -69,6 +69,10 @@ RESOLVED_FILE = "roles.resolved.json"
 non-markdown consumers read it instead of carrying tokens."""
 
 SCHEMA_VERSION = 1
+
+THIRD_PARTY_DIR = "third-party"
+"""``<pack>/data/third-party/<artifact>/`` holds the license text of a
+vendored artifact; it ships wherever that artifact ships."""
 
 ARTIFACT_KINDS: tuple[str, ...] = ("skill", "command", "agent", "hook")
 
@@ -507,7 +511,11 @@ class RoleRegistry:
 
     def owner_of(self, pack: str, rel: str) -> Artifact | None:
         """The artifact a pack-relative file belongs to, or None for
-        support files (``scripts/``, ``templates/``, ``hooks/README.md``)."""
+        support files (``scripts/``, ``templates/``, ``hooks/README.md``).
+
+        ``data/third-party/<artifact>/...`` (license texts of vendored
+        artifacts) belongs to ``<artifact>``, so it ships exactly where
+        the vendored artifact does."""
         parts = rel.split("/")
         top = parts[0]
         name: str | None = None
@@ -515,6 +523,8 @@ class RoleRegistry:
             name = parts[1][:-3]
         elif top == "skills" and len(parts) >= 2:
             name = parts[1]
+        elif top == "data" and len(parts) >= 4 and parts[1] == THIRD_PARTY_DIR:
+            name = parts[2]
         elif top == "hooks" and len(parts) == 2:
             name = self._file_owners.get((pack, parts[1]))
         if name is None:

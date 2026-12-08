@@ -5,7 +5,7 @@
   "warning": "Generated from catalog/roles.yaml and catalog/artifacts.yaml. Do not edit.",
   "roles": {
     "agent-instructions-bootstrap": {
-      "description": "Scaffold AGENTS.md and the per-CLI pointer files.",
+      "description": "Scaffold AGENTS.md with the kitt.yml and specs block (single repo or workspace root).",
       "primary": {
         "kind": "skill",
         "name": "kitt-create-agent-instructions",
@@ -22,74 +22,75 @@
     "angular-framework-reference": {
       "description": "Angular framework reference (signals, forms, DI, routing, SSR, testing).",
       "primary": {
-        "kind": "skill",
-        "name": "kitt-angular-developer",
-        "display": "`kitt-angular-developer`",
-        "artifact": "kitt-angular-developer",
-        "plugin": "kitt-angular",
-        "marketplace": "kitt-marketplace",
-        "install": "copilot plugin install kitt-angular@kitt-marketplace",
-        "invoke": "/kitt-angular-developer"
+        "kind": "docs",
+        "name": "the upstream `angular-developer` skill (github.com/angular/skills; install it with `npx skills add https://github.com/angular/skills`)",
+        "display": "the upstream `angular-developer` skill (github.com/angular/skills; install it with `npx skills add https://github.com/angular/skills`)",
+        "url": "https://github.com/angular/skills"
       },
       "fallbacks": [],
-      "chain": "Use `kitt-angular-developer`."
+      "chain": "The upstream `angular-developer` skill (github.com/angular/skills; install it with `npx skills add https://github.com/angular/skills`)."
     },
     "architecture": {
       "description": "Advise on system design before code is written.",
       "primary": {
-        "kind": "agent",
-        "name": "Architect",
-        "display": "`Architect`",
-        "artifact": "kitt-architect",
-        "plugin": "kitt-core",
-        "marketplace": "kitt-marketplace",
-        "install": "copilot plugin install kitt-core@kitt-marketplace"
+        "kind": "builtin-mode",
+        "name": "plan mode",
+        "display": "plan mode",
+        "invoke": "Shift+Tab"
       },
       "fallbacks": [],
-      "chain": "Use `Architect`."
+      "chain": "Use plan mode."
     },
     "code-review": {
       "description": "Review a change for bugs before it lands.",
       "primary": {
-        "kind": "agent",
-        "name": "Code Reviewer",
-        "display": "`Code Reviewer`",
-        "artifact": "kitt-code-reviewer",
-        "plugin": "kitt-core",
-        "marketplace": "kitt-marketplace",
-        "install": "copilot plugin install kitt-core@kitt-marketplace"
+        "kind": "builtin-command",
+        "name": "review",
+        "display": "`/review`",
+        "invoke": "/review"
       },
       "fallbacks": [],
-      "chain": "Use `Code Reviewer`."
+      "chain": "Use `/review`."
+    },
+    "codebase-instructions": {
+      "description": "Draft the project section of an instructions file (build, test, layout) from the codebase itself.",
+      "primary": {
+        "kind": "docs",
+        "name": "no verified built-in on Copilot CLI; draft that section from the detected stack and the build files",
+        "display": "no verified built-in on Copilot CLI; draft that section from the detected stack and the build files"
+      },
+      "fallbacks": [],
+      "chain": "No verified built-in on Copilot CLI; draft that section from the detected stack and the build files."
     },
     "command-audit": {
-      "description": "Audit a slash-command file.",
+      "description": "Audit a slash-command or command-skill file.",
       "primary": {
-        "kind": "agent",
-        "name": "slash-command-auditor",
-        "display": "`slash-command-auditor`",
-        "artifact": "kitt-slash-command-auditor",
-        "plugin": "kitt-auditors",
+        "kind": "skill",
+        "name": "kitt-cross-harness-authoring",
+        "display": "`kitt-cross-harness-authoring`",
+        "artifact": "kitt-cross-harness-authoring",
+        "plugin": "kitt-core",
         "marketplace": "kitt-marketplace",
-        "install": "copilot plugin install kitt-auditors@kitt-marketplace"
+        "install": "copilot plugin install kitt-core@kitt-marketplace",
+        "invoke": "/kitt-cross-harness-authoring"
       },
       "fallbacks": [],
-      "chain": "Use `slash-command-auditor`."
+      "chain": "Use `kitt-cross-harness-authoring`."
     },
     "command-authoring": {
       "description": "Author slash commands (Claude Code) and command-skills (Copilot CLI).",
       "primary": {
         "kind": "skill",
-        "name": "kitt-create-slash-commands",
-        "display": "`kitt-create-slash-commands`",
-        "artifact": "kitt-create-slash-commands",
+        "name": "kitt-cross-harness-authoring",
+        "display": "`kitt-cross-harness-authoring`",
+        "artifact": "kitt-cross-harness-authoring",
         "plugin": "kitt-core",
         "marketplace": "kitt-marketplace",
         "install": "copilot plugin install kitt-core@kitt-marketplace",
-        "invoke": "/kitt-create-slash-commands"
+        "invoke": "/kitt-cross-harness-authoring"
       },
       "fallbacks": [],
-      "chain": "Use `kitt-create-slash-commands`."
+      "chain": "Use `kitt-cross-harness-authoring`."
     },
     "crew-setup": {
       "description": "Scaffold the kitt.yml the crew reads.",
@@ -109,17 +110,12 @@
     "debugging": {
       "description": "Hypothesis-driven debugging with evidence and verification.",
       "primary": {
-        "kind": "skill",
-        "name": "kitt-debug-like-expert",
-        "display": "`kitt-debug-like-expert`",
-        "artifact": "kitt-debug-like-expert",
-        "plugin": "kitt-core",
-        "marketplace": "kitt-marketplace",
-        "install": "copilot plugin install kitt-core@kitt-marketplace",
-        "invoke": "/kitt-debug-like-expert"
+        "kind": "docs",
+        "name": "no dedicated tool; ask the model to reproduce, isolate, diagnose and fix",
+        "display": "no dedicated tool; ask the model to reproduce, isolate, diagnose and fix"
       },
       "fallbacks": [],
-      "chain": "Use `kitt-debug-like-expert`."
+      "chain": "No dedicated tool; ask the model to reproduce, isolate, diagnose and fix."
     },
     "git-guard-registration": {
       "description": "Register the git-branch-guard hook in a project.",
@@ -150,61 +146,48 @@
       "description": "Design, configure and debug lifecycle hooks.",
       "primary": {
         "kind": "skill",
-        "name": "kitt-create-hooks",
-        "display": "`kitt-create-hooks`",
-        "artifact": "kitt-create-hooks",
+        "name": "kitt-cross-harness-authoring",
+        "display": "`kitt-cross-harness-authoring`",
+        "artifact": "kitt-cross-harness-authoring",
         "plugin": "kitt-core",
         "marketplace": "kitt-marketplace",
         "install": "copilot plugin install kitt-core@kitt-marketplace",
-        "invoke": "/kitt-create-hooks"
+        "invoke": "/kitt-cross-harness-authoring"
       },
       "fallbacks": [],
-      "chain": "Use `kitt-create-hooks`."
+      "chain": "Use `kitt-cross-harness-authoring`."
     },
     "meta-prompt-authoring": {
       "description": "Write prompts for agent-to-agent pipelines (research, plan, implement).",
       "primary": {
-        "kind": "skill",
-        "name": "kitt-create-meta-prompts",
-        "display": "`kitt-create-meta-prompts`",
-        "artifact": "kitt-create-meta-prompts",
-        "plugin": "kitt-core",
-        "marketplace": "kitt-marketplace",
-        "install": "copilot plugin install kitt-core@kitt-marketplace",
-        "invoke": "/kitt-create-meta-prompts"
+        "kind": "docs",
+        "name": "no dedicated tool; ask the model to draft the prompt directly",
+        "display": "no dedicated tool; ask the model to draft the prompt directly"
       },
       "fallbacks": [],
-      "chain": "Use `kitt-create-meta-prompts`."
+      "chain": "No dedicated tool; ask the model to draft the prompt directly."
     },
     "plan-execution": {
-      "description": "Execute a PLAN.md written by the planning role.",
+      "description": "Execute an approved plan.",
       "primary": {
-        "kind": "command",
-        "name": "kitt-run-plan",
-        "display": "`/kitt-run-plan`",
-        "artifact": "kitt-run-plan",
-        "plugin": "kitt-core",
-        "marketplace": "kitt-marketplace",
-        "install": "copilot plugin install kitt-core@kitt-marketplace",
-        "invoke": "/kitt-run-plan"
+        "kind": "builtin-mode",
+        "name": "plan mode (approve the plan to run it)",
+        "display": "plan mode (approve the plan to run it)",
+        "invoke": "Shift+Tab"
       },
       "fallbacks": [],
-      "chain": "Use `/kitt-run-plan`."
+      "chain": "Use plan mode (approve the plan to run it)."
     },
     "planning": {
-      "description": "Write a hierarchical project plan (brief, roadmap, phase plans).",
+      "description": "Plan a change before writing code (read-only exploration, then an approval gate).",
       "primary": {
-        "kind": "skill",
-        "name": "kitt-create-plans",
-        "display": "`kitt-create-plans`",
-        "artifact": "kitt-create-plans",
-        "plugin": "kitt-core",
-        "marketplace": "kitt-marketplace",
-        "install": "copilot plugin install kitt-core@kitt-marketplace",
-        "invoke": "/kitt-create-plans"
+        "kind": "builtin-mode",
+        "name": "plan mode",
+        "display": "plan mode",
+        "invoke": "Shift+Tab"
       },
       "fallbacks": [],
-      "chain": "Use `kitt-create-plans`."
+      "chain": "Use plan mode."
     },
     "project-setup": {
       "description": "Take a project from no KITT setup to AI-ready in one session.",
@@ -247,61 +230,59 @@
       "chain": "Use `kitt-draft-req`."
     },
     "security-review": {
-      "description": "Audit code for security and quality problems.",
+      "description": "Audit a change for security problems.",
       "primary": {
-        "kind": "agent",
-        "name": "Code Auditor",
-        "display": "`Code Auditor`",
-        "artifact": "kitt-code-auditor",
-        "plugin": "kitt-core",
-        "marketplace": "kitt-marketplace",
-        "install": "copilot plugin install kitt-core@kitt-marketplace"
+        "kind": "builtin-agent",
+        "name": "security-review",
+        "display": "`security-review`",
+        "invoke": "/security-review"
       },
       "fallbacks": [],
-      "chain": "Use `Code Auditor`."
+      "chain": "Use `security-review`."
     },
     "simplify": {
       "description": "Clean up code without changing behaviour.",
       "primary": {
         "kind": "agent",
-        "name": "Refactor Agent",
-        "display": "`Refactor Agent`",
-        "artifact": "kitt-refactor",
+        "name": "code-simplifier",
+        "display": "`code-simplifier`",
+        "artifact": "code-simplifier",
         "plugin": "kitt-core",
         "marketplace": "kitt-marketplace",
         "install": "copilot plugin install kitt-core@kitt-marketplace"
       },
       "fallbacks": [],
-      "chain": "Use `Refactor Agent`."
+      "chain": "Use `code-simplifier`."
     },
     "skill-audit": {
       "description": "Audit a SKILL.md against authoring best practices.",
       "primary": {
-        "kind": "agent",
-        "name": "skill-auditor",
-        "display": "`skill-auditor`",
-        "artifact": "kitt-skill-auditor",
-        "plugin": "kitt-auditors",
-        "marketplace": "kitt-marketplace",
-        "install": "copilot plugin install kitt-auditors@kitt-marketplace"
-      },
-      "fallbacks": [],
-      "chain": "Use `skill-auditor`."
-    },
-    "skill-authoring": {
-      "description": "Author or restructure a SKILL.md (structure, router pattern, references, validation).",
-      "primary": {
         "kind": "skill",
-        "name": "kitt-create-agent-skills",
-        "display": "`kitt-create-agent-skills`",
-        "artifact": "kitt-create-agent-skills",
+        "name": "kitt-cross-harness-authoring",
+        "display": "`kitt-cross-harness-authoring`",
+        "artifact": "kitt-cross-harness-authoring",
         "plugin": "kitt-core",
         "marketplace": "kitt-marketplace",
         "install": "copilot plugin install kitt-core@kitt-marketplace",
-        "invoke": "/kitt-create-agent-skills"
+        "invoke": "/kitt-cross-harness-authoring"
       },
       "fallbacks": [],
-      "chain": "Use `kitt-create-agent-skills`."
+      "chain": "Use `kitt-cross-harness-authoring`."
+    },
+    "skill-authoring": {
+      "description": "Author or restructure a SKILL.md (structure, references, evals, description tuning).",
+      "primary": {
+        "kind": "skill",
+        "name": "kitt-cross-harness-authoring",
+        "display": "`kitt-cross-harness-authoring`",
+        "artifact": "kitt-cross-harness-authoring",
+        "plugin": "kitt-core",
+        "marketplace": "kitt-marketplace",
+        "install": "copilot plugin install kitt-core@kitt-marketplace",
+        "invoke": "/kitt-cross-harness-authoring"
+      },
+      "fallbacks": [],
+      "chain": "Use `kitt-cross-harness-authoring`."
     },
     "skill-capture": {
       "description": "Decide whether and where to capture a hard-won lesson as a reusable skill.",
@@ -310,42 +291,53 @@
         "name": "kitt-capture-skill",
         "display": "`kitt-capture-skill`",
         "artifact": "kitt-capture-skill",
-        "plugin": "kitt-meta",
+        "plugin": "kitt-core",
         "marketplace": "kitt-marketplace",
-        "install": "copilot plugin install kitt-meta@kitt-marketplace",
+        "install": "copilot plugin install kitt-core@kitt-marketplace",
         "invoke": "/kitt-capture-skill"
       },
       "fallbacks": [],
       "chain": "Use `kitt-capture-skill`."
     },
+    "skill-usage-telemetry": {
+      "description": "Show which skills are used, how often, and what they cost in context.",
+      "primary": {
+        "kind": "docs",
+        "name": "not available on Copilot CLI; no built-in or kitt tool counts skill use there",
+        "display": "not available on Copilot CLI; no built-in or kitt tool counts skill use there"
+      },
+      "fallbacks": [],
+      "chain": "Not available on Copilot CLI; no built-in or kitt tool counts skill use there."
+    },
     "subagent-audit": {
       "description": "Audit a subagent definition.",
       "primary": {
-        "kind": "agent",
-        "name": "subagent-auditor",
-        "display": "`subagent-auditor`",
-        "artifact": "kitt-subagent-auditor",
-        "plugin": "kitt-auditors",
+        "kind": "skill",
+        "name": "kitt-cross-harness-authoring",
+        "display": "`kitt-cross-harness-authoring`",
+        "artifact": "kitt-cross-harness-authoring",
+        "plugin": "kitt-core",
         "marketplace": "kitt-marketplace",
-        "install": "copilot plugin install kitt-auditors@kitt-marketplace"
+        "install": "copilot plugin install kitt-core@kitt-marketplace",
+        "invoke": "/kitt-cross-harness-authoring"
       },
       "fallbacks": [],
-      "chain": "Use `subagent-auditor`."
+      "chain": "Use `kitt-cross-harness-authoring`."
     },
     "subagent-authoring": {
       "description": "Author subagents and decide what belongs in one.",
       "primary": {
         "kind": "skill",
-        "name": "kitt-create-subagents",
-        "display": "`kitt-create-subagents`",
-        "artifact": "kitt-create-subagents",
+        "name": "kitt-cross-harness-authoring",
+        "display": "`kitt-cross-harness-authoring`",
+        "artifact": "kitt-cross-harness-authoring",
         "plugin": "kitt-core",
         "marketplace": "kitt-marketplace",
         "install": "copilot plugin install kitt-core@kitt-marketplace",
-        "invoke": "/kitt-create-subagents"
+        "invoke": "/kitt-cross-harness-authoring"
       },
       "fallbacks": [],
-      "chain": "Use `kitt-create-subagents`."
+      "chain": "Use `kitt-cross-harness-authoring`."
     },
     "turbo-jam-stack-reference": {
       "description": "Turbo JAM house-stack reference (plain HTML, CSS, ES modules, Hotwire Turbo).",

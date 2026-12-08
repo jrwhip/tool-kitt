@@ -38,9 +38,6 @@ What is deliberately NOT emitted:
   catalog, and are useless to an installed plugin.
 * Pack-root ``README.md`` files. They document the retired
   ``kitt add <pack>`` install path and would ship stale instructions.
-* ``catalog/_core/context/``. The ``get_shared_context`` shim that
-  served those documents retired with the rest of the cross-CLI shim
-  layer in P1; nothing in a plugin-native world reads them.
 * Tests, evals, and lint/type config. The bundle is the runtime
   projection of the package, not a copy of the repo. The ``embeddings``
   extra's deps DO ship (decided in Phase 1): CRAG's semantic half is
@@ -128,6 +125,8 @@ re-locks minimally instead of re-resolving from scratch."""
 
 PLUGIN_NAME_OVERRIDES: dict[str, str] = {
     "_core": f"{PLUGIN_PREFIX}core",
+    # Retired 2026-12-08; kept so the ledger entries of its retired
+    # artifacts still name the plugin they shipped in.
     "meta-authoring": f"{PLUGIN_PREFIX}meta",
 }
 """Pack directory name -> plugin name, where the default rule does not

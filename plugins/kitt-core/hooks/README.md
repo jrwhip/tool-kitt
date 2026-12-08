@@ -1,15 +1,14 @@
 # kitt-core hooks
 
 Hooks that run on lifecycle events during an AI CLI session. This
-infrastructure ships in the `kitt-core` plugin, alongside the MCP server,
-rather than in `meta-authoring`: `configure_hook.py` needs the bundled
-`kitt` package to render registrations, and `kitt-core` is the one plugin
-guaranteed to carry a server bundle for it to run inside via `uv run
---project`. Authoring hooks is the `kitt-create-hooks` skill's job
-(the `kitt-meta` plugin's `/kitt-create-hook` command is a shortcut to
-it); this directory is the machinery those author *for*.
+infrastructure ships in the `kitt-core` plugin, alongside the MCP server:
+`configure_hook.py` needs the bundled `kitt` package to render
+registrations, and `kitt-core` is the one plugin guaranteed to carry a
+server bundle for it to run inside via `uv run --project`. This directory
+is the machinery hooks are authored *for*. To author one: Use `hook-development` (from the `plugin-dev@claude-plugins-official` plugin). If it isn't available, use `kitt-cross-harness-authoring`.
+The Copilot hook format and porting notes are in `kitt-cross-harness-authoring`.
 
-**Scope:** `[CLAUDE]` only, which is a known Copilot parity gap: every hook is `ships: [claude]` in the kitt repo's artifact ledger, and the Copilot tree carries no `hooks/` directory. Copilot CLI and Gemini CLI both have real hook systems, and a Copilot port of the capture-skill trigger existed here until P2; it was removed with the rest of KITT's Copilot surface at the time and can be restored from history as the starting point for closing the gap.
+**Scope:** `[CLAUDE]` only. This is a known Copilot parity gap, and Copilot parity is a requirement, so the gap is open work rather than a decision: every hook is `ships: [claude]` in the kitt repo's artifact ledger, and the Copilot tree carries no `hooks/` directory. Copilot CLI has a real hook system (`.github/hooks/*.json` per project, `~/.copilot/hooks/` per user). A Copilot port of the capture-skill trigger existed here until P2 and can be restored from history as the starting point for closing the gap.
 
 Porting a Claude hook to another CLI is not a config change: the event name, config file, input field casing, output schema, and (for anything that reads the transcript) the transcript format all differ, and none of them are things another CLI's own comments should be trusted to describe accurately. Budget a port as a second program, not a rename.
 
@@ -20,7 +19,6 @@ Porting a Claude hook to another CLI is not a config change: the event name, con
 | [`prompt-log-hook.py`](#prompt-log-hookpy) | Claude | Stop | Append a one-line per-turn summary to the project's `PROMPT_LOG.md` |
 | [`git-branch-guard.sh`](#git-branch-guardsh) | Claude | PreToolUse | Block `git commit` and `git push` when the current branch does not match an allowed pattern |
 | [`capture-skill-trigger-hook.py`](#capture-skill-trigger-hookpy) | Claude | Stop | Nudge the agent to consider running `kitt-capture-skill` once a session crosses a tool-call threshold |
-| [`skill-usage-hook.py`](#skill-usage-hookpy) | Claude | Stop | Count native `Skill` tool invocations into KITT's usage sidecar (names and counts only) |
 | [`token-usage-hook.py`](#token-usage-hookpy) | Claude | Stop | Recompute the session's per-tool token attribution into `~/.kitt/token-usage.json` (names, counts, token figures only) |
 
 Each ships a parameterized standalone configure command that idempotently registers the hook:
@@ -28,10 +26,9 @@ Each ships a parameterized standalone configure command that idempotently regist
 - `/kitt-configure-prompt-log` (markdown source: `commands/kitt-configure-prompt-log.md`, registration script: `scripts/configure_prompt_log.py`) → `.claude/settings.json`
 - `/kitt-configure-git-guard` (markdown source: `commands/kitt-configure-git-guard.md`, registration script: `scripts/configure_git_guard.py`) → `.claude/settings.json`
 - `/kitt-configure-capture-skill-hook` (markdown source: `commands/kitt-configure-capture-skill-hook.md`) → `.claude/settings.json`
-- `/kitt-configure-skill-usage-hook` (markdown source: `commands/kitt-configure-skill-usage-hook.md`) → `.claude/settings.json`
 - `/kitt-configure-token-usage-hook` (markdown source: `commands/kitt-configure-token-usage-hook.md`) → `.claude/settings.json`
 
-The capture-skill, skill-usage, and token-usage commands shell out to the **one** generic registration script, `scripts/configure_hook.py`, which reads the declarative manifest described below. `configure_prompt_log.py` and `configure_git_guard.py` remain bespoke because they do more than register a hook (rewriting `permissions` entries, seeding `PROMPT_LOG.md`); their wiring is still declared in a `HOOK.yaml` so the entry shape has a single definition.
+The capture-skill and token-usage commands shell out to the **one** generic registration script, `scripts/configure_hook.py`, which reads the declarative manifest described below. `configure_prompt_log.py` and `configure_git_guard.py` remain bespoke because they do more than register a hook (rewriting `permissions` entries, seeding `PROMPT_LOG.md`); their wiring is still declared in a `HOOK.yaml` so the entry shape has a single definition.
 
 ## Declarative hook manifests (`*.HOOK.yaml`)
 
@@ -234,63 +231,7 @@ All optional.
 
 This hook stops one step short of writing anything itself: the threshold decides *when to ask*, not *when to write*. That keeps the actual capture gated behind the same judgment `kitt-capture-skill` already applies (real effort, durable, likely to recur) rather than writing on every threshold crossing regardless of whether anything worth keeping happened. Whether a higher-trust project should let the threshold trigger the skill directly with no nudge step is an open design question, not a settled one — the hook is built so either direction is a small change (swap `additionalContext` for a direct invocation instruction, or leave it as-is).
 
-### `skill-usage-hook.py`
-
-Counts native Claude Code skill invocations into KITT's usage sidecar (`~/.kitt/skill-usage.json`, or `$KITT_HOME/skill-usage.json`). It exists because of a specific blind spot: KITT's MCP server only sees skills loaded through its own `run_skill` tool, while Claude Code invokes skills natively and never tells the server. Without this hook, a heavy Claude Code user's usage report is near-zero across the board — numbers that look authoritative and are wrong.
-
-What it records: skill **names and counts**, nothing else. It reads past `input.args` and never touches prompt text or file paths. Recording goes through `kitt skill-usage record hook:claude <name>...` rather than writing the JSON directly, so the sidecar schema has exactly one implementation.
-
-**Two transcript facts, verified on real sessions rather than assumed:**
-
-1. A native skill invocation is an assistant `tool_use` block named `Skill` with the skill in `input.skill` (`{"skill": ...}` or `{"skill": ..., "args": ...}`). Plugin-namespaced names (`superpowers:brainstorming`) are skipped — they are not KITT skills.
-2. **`role` and `content` are nested under `message`, not at the top level of a transcript line.** Across 40 recent transcripts on a live machine: 9931 lines carrying `message.role`, zero carrying a top-level `role`. A hook that reads `line["role"]` counts nothing forever and reports no error. `skill-usage-hook.py` accepts both shapes.
-
-State (how far into the transcript has already been counted) lives per session in `.claude/.skill-usage-hook-state.json`; add it to `.gitignore`. The checkpoint advances even when nothing was recorded, so a Stop event never re-counts a span. Losing the state file causes a bounded **over**count of one session — the only error in this system that biases upward, which is why the checkpoint write is unconditional.
-
-The hook is a silent no-op when `kitt` is not on PATH, so it is safe to register globally.
-
-#### Coverage boundary
-
-This hook covers **Claude Code only**, and only on projects where it is registered. Native skill invocations on Copilot CLI (`~/.copilot/skills/`) and Gemini CLI (`~/.gemini/skills/`) are not counted by anything: both CLIs load skills entirely in-process. Copilot's `agentStop` hook plus its `events.jsonl` transcript make an equivalent counter *buildable*, but what a native skill invocation looks like in that transcript has not been verified on a real session, and an unverified counter that silently returns zero is worse than a documented gap. See the skill-usage telemetry doc (docs/skill-usage-telemetry.md in a repo checkout).
-
-#### Install
-
-**Recommended: slash command.** Run `/kitt-configure-skill-usage-hook` (markdown source: `commands/kitt-configure-skill-usage-hook.md`). The command shells out to `scripts/configure_hook.py --hook skill-usage --cli claude`, which registers the Stop hook in `.claude/settings.json` and is idempotent on re-run. Restart Claude Code afterward.
-
-`skill-usage.HOOK.yaml` declares a `claude` target only. That is a deliberate assertion, not a to-do: see the coverage boundary above. Declaring a `copilot` target would make `configure_hook.py --cli copilot` succeed and register a counter nobody has watched fire, which is how a report full of zeros starts looking authoritative.
-
-**Manual fallback.** Add to `.claude/settings.json` (or `~/.claude/settings.json` for global):
-
-```json
-{
-  "hooks": {
-    "Stop": [
-      {
-        "matcher": "",
-        "hooks": [
-          {
-            "type": "command",
-            "command": "python3 /absolute/path/to/skill-usage-hook.py"
-          }
-        ]
-      }
-    ]
-  }
-}
-```
-
-#### Configuration (environment variables)
-
-All optional.
-
-| Variable | Default | Purpose |
-|---|---|---|
-| `SKILL_USAGE_HOOK_STATE_PATH` | `$cwd/.claude/.skill-usage-hook-state.json` | Where per-session counting checkpoints are stored. |
-| `SKILL_USAGE_HOOK_KITT_BIN` | `kitt` | The executable used to record counts. |
-
-#### Reading the data
-
-`kitt skill-usage report` from a terminal, or the `skill_usage_report` MCP tool in a session. `kitt skill-usage pin <name>` (or the `pin_skill` tool) marks a deliberately-rare skill so it is never labelled stale.
+Skill-usage counting is no longer a kitt hook. Claude Code's built-in `/skill-doctor` reports per-skill usage and context cost; Copilot CLI has no equivalent, which was already true while the kitt hook existed (see the skill-usage telemetry doc, docs/skill-usage-telemetry.md in a repo checkout).
 
 ### `token-usage-hook.py`
 
@@ -311,5 +252,3 @@ It stores tool names, counts, and token figures only — never prompt text, tool
 `git-branch-guard.sh` was adapted from an internal project scaffolding's `git-branch-guard.sh`. The scaffolding version hardcoded the `feature/*` pattern; this version reads it from `BRANCH_GUARD_PATTERN`.
 
 `capture-skill-trigger-hook.py` is original KITT code, not ported from anywhere and not based on a verified Hermes design precedent — an earlier draft of this doc claimed Hermes triggers autonomous skill-writing on "any run with 5+ tool calls" and that number could not be located in the cloned Hermes source (`hermes-agent/agent/curator.py`, `learn_prompt.py`, or elsewhere) when checked directly. See the perpetual-learning doc (docs/perpetual-learning.md in a repo checkout) and `src/kitt/tools/_curator.py` for KITT's other Hermes ports, which credit specific files rather than a paraphrased number.
-
-`skill-usage-hook.py` is original KITT code. The sidecar it feeds is a port of hermes-agent's `tools/skill_usage.py` semantics (see `src/kitt/tools/_skill_usage.py` for what was and was not carried over); the hook itself has no upstream — Hermes bumps its counters from its own in-process skill tools and never needed to read a CLI's transcript.
