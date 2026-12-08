@@ -19,8 +19,12 @@ Copilot CLI plugin format, using the converters in
   many of them teach authoring Claude Code artifacts and must keep their
   literal ``.claude/`` paths. They get the tool-name rewrite only.
 * ``scripts/``, ``templates/`` and ``data/`` ride along, because skills
-  reference them by relative path. ``hooks/`` does not: it is Claude
-  Code hook source, and every command that wires it up is tier 3.
+  reference them by relative path. ``hooks/`` rides along too, scoped by
+  the ledger: each hook handler detects the harness from its payload, and
+  the ``kitt-configure-*`` command-skills register it in
+  ``.github/hooks/kitt-<hook>.json`` (see docs/copilot-hooks.md). The
+  directory is inert until then: Copilot loads plugin hooks only from a
+  plugin's ``hooks.json`` / ``hooks/hooks.json``, which kitt never emits.
 * ``kitt-core`` carries the MCP server: ``.mcp.json``, the bootstrap
   shim and the bundled ``server/`` (copied from the Claude tree, which
   already holds the ``uv.lock``).
@@ -72,9 +76,10 @@ root respectively."""
 
 COPILOT_AGENT_SUFFIX = ".agent.md"
 
-COPILOT_AUXILIARY_DIRS: tuple[str, ...] = ("scripts", "templates", "data")
-"""Support directories copied into Copilot plugins. ``hooks/`` is left
-out on purpose (see the module docstring)."""
+COPILOT_AUXILIARY_DIRS: tuple[str, ...] = ("hooks", "scripts", "templates", "data")
+"""Support directories copied into Copilot plugins, each file scoped by
+the artifact ledger (a hook's manifest and handler ship where the hook
+does; unowned support files such as ``hooks/README.md`` ship always)."""
 
 COPILOT_PLUGIN_ROOT_VAR = "${PLUGIN_ROOT}"
 """Copilot expands this in stdio MCP ``args``, ``env`` and ``cwd``. It
@@ -206,9 +211,7 @@ def plan_copilot_plugin(
                 )
             else:
                 out.files[rel] = source
-        # hooks/ and anything else: not part of the Copilot tree. The
-        # ledger agrees: every hook is `ships: [claude]` until a Copilot
-        # hook emitter exists (kitt.roles refuses a copilot hook).
+        # Anything else: not part of the Copilot tree.
 
     catalog_skills = (
         plan.skills
@@ -313,6 +316,16 @@ command ships as an Agent Skill of the same name.
 
 `{core}` runs its MCP server through [uv](https://docs.astral.sh/uv/),
 exactly as the Claude Code plugin does.
+
+## Hooks
+
+`{core}` ships KITT's hooks (`hooks/`) for Copilot CLI too. They are
+inert until registered per project: run the `/kitt-configure-*` skills
+(`kitt-configure-git-guard`, `kitt-configure-prompt-log`,
+`kitt-configure-capture-skill-hook`, `kitt-configure-token-usage-hook`),
+which write `.github/hooks/kitt-<hook>.json`. Token usage is partial on
+Copilot (per-tool calls and result sizes only; Copilot's hook payloads
+carry no token counts). See `hooks/README.md` in `{core}`.
 
 ## Not shipped for Copilot
 

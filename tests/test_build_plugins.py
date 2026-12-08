@@ -1153,16 +1153,31 @@ class TestCopilotTree:
             )
             assert dest.read_text(encoding="utf-8") == expected, dest
             emitted += 1
-        # Every live command is a Claude-only hook configurator since the
-        # generic commands and the Skill-tool aliases were retired on
-        # 2026-12-08; any command that becomes convertible is checked above.
+        # Every live command is a hook configurator since the generic
+        # commands and the Skill-tool aliases were retired on 2026-12-08,
+        # and every hook configurator ships to Copilot CLI as a skill.
         convertible = [
             s.stem
             for _p, s in _catalog_components("commands")
             if is_convertible(s.stem, "command", cli="copilot")
         ]
         assert emitted == len(convertible)
-        assert skipped >= 4, "the kitt-configure-* commands are Claude-only"
+        assert emitted >= 4, "the kitt-configure-* commands ship to Copilot"
+
+    def test_hook_configure_skills_carry_only_copilot_instructions(
+        self, copilot_dir: Path
+    ):
+        """The Claude block is dropped, the Copilot block kept, and no
+        Claude registration instruction leaks into a Copilot skill."""
+        skills = sorted(copilot_dir.glob("kitt-core/skills/kitt-configure-*/SKILL.md"))
+        assert len(skills) == 4, skills
+        for path in skills:
+            text = path.read_text(encoding="utf-8")
+            assert "--harness copilot" in text, path
+            assert "${CLAUDE_PLUGIN_ROOT}" not in text, path
+            assert "--cli claude" not in text, path
+            assert "{{" not in text, path
+            assert "disable-model-invocation: true" in text, path
 
     def test_catalog_skills_carry_only_the_tool_rename_and_role_resolution(
         self, copilot_dir: Path
@@ -1189,8 +1204,20 @@ class TestCopilotTree:
                     checked += 1
         assert checked > 60
 
-    def test_claude_hook_source_is_not_shipped(self, copilot_dir: Path):
-        assert not list(copilot_dir.glob("*/hooks"))
+    def test_hook_source_ships_to_copilot_and_is_inert(self, copilot_dir: Path):
+        """kitt-core carries every hook (manifest, handler, harness adapter),
+        and no ``hooks.json``: Copilot auto-loads a plugin's ``hooks.json``
+        / ``hooks/hooks.json``, and kitt hooks must be registered per
+        project by the configure skills, never globally by install."""
+        hooks = copilot_dir / "kitt-core" / "hooks"
+        names = {p.name for p in hooks.iterdir()}
+        for hook in ("capture-skill-trigger", "git-branch-guard", "prompt-log", "token-usage"):
+            assert f"{hook}.HOOK.yaml" in names, hook
+        assert "kitt_hook_harness.py" in names
+        assert "git-branch-guard.sh" in names
+        assert not (copilot_dir / "kitt-core" / "hooks.json").exists()
+        assert "hooks.json" not in names
+        assert [p.parent.name for p in copilot_dir.glob("*/hooks")] == ["kitt-core"]
 
     def test_no_claude_form_tool_name_survives(self, copilot_dir: Path):
         offenders = []

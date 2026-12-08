@@ -36,14 +36,25 @@ Schema
         event: Stop
         matcher: ""                            # optional, Claude only
       copilot:
-        event: agentStop
-        handler: capture-skill-trigger-hook-copilot.py   # per-CLI override
+        event: postToolUse
+        handler: other-handler.py              # optional per-CLI override
+        shells: [bash]                         # optional, Copilot only
 
 ``handler`` is a bare filename resolved against the manifest's own
 directory. Per-target ``handler`` exists precisely because a genuine port
 (different transcript format, different output schema) is a different
 program, not a different config value -- the manifest records that fact
-instead of pretending one file fits both.
+instead of pretending one file fits both. kitt's shipped hooks currently
+use one handler per hook for both CLIs, with the payload shape detected at
+run time (``hooks/kitt_hook_harness.py``).
+
+``shells`` (Copilot only) lists the per-OS command keys to render, default
+``[bash, powershell]``. A handler with no Windows invocation (a ``.sh``)
+declares ``[bash]`` instead of having a PowerShell command invented.
+
+Copilot registrations are written one file per hook,
+``.github/hooks/kitt-<name>.json`` (or ``~/.copilot/hooks/kitt-<name>.json``
+at user scope), so an operator's own hook files are never rewritten.
 
 Registration is upsert-by-identity
 ----------------------------------
@@ -61,6 +72,7 @@ from __future__ import annotations
 
 import json
 import logging
+import os
 import shlex
 from dataclasses import dataclass
 from pathlib import Path
@@ -76,11 +88,27 @@ logger = logging.getLogger(LOGGER_NAME)
 MANIFEST_SUFFIX = ".HOOK.yaml"
 
 # Where each CLI keeps its project-local hook registrations, relative to the
-# project root. Data, not branches, so adding a CLI is one entry.
+# project root. Data, not branches, so adding a CLI is one entry. A
+# ``{name}`` segment is the hook's declared name: Copilot CLI loads every
+# ``.github/hooks/*.json`` (docs.github.com hooks reference), so each kitt
+# hook gets a file of its own and never shares one with the operator's.
 HOOK_CONFIG_PATHS: dict[str, tuple[str, ...]] = {
     "claude": (".claude", "settings.json"),
-    "copilot": (".github", "hooks", "hooks.json"),
+    "copilot": (".github", "hooks", "kitt-{name}.json"),
 }
+
+# The user-level equivalents, relative to the CLI's home directory (see
+# :func:`cli_home`). Copilot reads ``~/.copilot/hooks/*.json``
+# (``$COPILOT_HOME/hooks/`` when set).
+USER_HOOK_CONFIG_PATHS: dict[str, tuple[str, ...]] = {
+    "claude": ("settings.json",),
+    "copilot": ("hooks", "kitt-{name}.json"),
+}
+
+Scope = Literal["project", "user"]
+
+COPILOT_SHELLS: tuple[str, ...] = ("bash", "powershell")
+"""The per-OS command keys of a Copilot hook entry."""
 
 SUPPORTED_CLIS: frozenset[str] = frozenset(HOOK_CONFIG_PATHS)
 
@@ -112,6 +140,10 @@ class HookTarget:
     event: str
     handler: Path
     matcher: str | None = None
+    shells: tuple[str, ...] = COPILOT_SHELLS
+    """Copilot only: which per-OS command keys to render. A handler with
+    no verified Windows invocation declares ``shells: [bash]`` in its
+    manifest instead of having a PowerShell command invented for it."""
 
 
 @dataclass(frozen=True)
@@ -194,11 +226,30 @@ def parse_hook_manifest(path: Path) -> HookSpec:
         if matcher is not None and not isinstance(matcher, str):
             raise HookManifestError(f"{where}: 'matcher' must be a string")
 
+        shells_raw = spec.get("shells")
+        if shells_raw is None:
+            shells = COPILOT_SHELLS
+        else:
+            if cli != "copilot":
+                raise HookManifestError(f"{where}: 'shells' applies to copilot only")
+            if (
+                not isinstance(shells_raw, list)
+                or not shells_raw
+                or any(s not in COPILOT_SHELLS for s in shells_raw)
+                or len(set(shells_raw)) != len(shells_raw)
+            ):
+                raise HookManifestError(
+                    f"{where}: 'shells' must be a non-empty list drawn from "
+                    f"{list(COPILOT_SHELLS)}"
+                )
+            shells = tuple(s for s in COPILOT_SHELLS if s in shells_raw)
+
         targets[cli] = HookTarget(
             cli=cli,
             event=_require_str(spec, "event", where),
             handler=handler,
             matcher=matcher,
+            shells=shells,
         )
 
     return HookSpec(name=name, description=description, path=path, targets=targets)
@@ -284,14 +335,17 @@ def render_copilot_entry(target: HookTarget) -> dict[str, Any]:
     """Render Copilot's flat entry.
 
     ``type`` is mandatory per GitHub's hooks reference, and both ``bash``
-    and ``powershell`` are supplied so a Windows session gets a valid
-    invocation rather than silently no-op'ing.
+    and ``powershell`` are supplied by default so a Windows session gets a
+    valid invocation rather than silently no-op'ing. A target that
+    declares ``shells: [bash]`` (a handler with no Windows invocation)
+    gets the ``bash`` key only.
     """
-    return {
-        "type": "command",
-        "bash": bash_command(target.handler),
-        "powershell": powershell_command(target.handler),
-    }
+    entry: dict[str, Any] = {"type": "command"}
+    if "bash" in target.shells:
+        entry["bash"] = bash_command(target.handler)
+    if "powershell" in target.shells:
+        entry["powershell"] = powershell_command(target.handler)
+    return entry
 
 
 def render_entry(target: HookTarget) -> dict[str, Any]:
@@ -383,6 +437,9 @@ def upsert_copilot_hook(config: dict[str, Any], target: HookTarget) -> UpsertRes
         ):
             before = dict(entry)
             entry.update(rendered)
+            for shell in COPILOT_SHELLS:
+                if shell not in rendered:
+                    entry.pop(shell, None)
             return "updated" if entry != before else "unchanged"
 
     entries.append(rendered)
@@ -403,13 +460,73 @@ def upsert_hook(config: dict[str, Any], target: HookTarget) -> UpsertResult:
 # ============================================================================
 
 
-def hook_config_path(project_root: Path, cli: str) -> Path:
-    """Where ``cli`` keeps its project-local hook registrations."""
+def cli_home(cli: str) -> Path:
+    """The CLI's per-user config directory: ``~/.claude`` or ``~/.copilot``
+    (``$COPILOT_HOME`` when set, as Copilot itself honors it)."""
+    if cli == "copilot":
+        override = os.environ.get("COPILOT_HOME", "").strip()
+        if override:
+            return Path(override).expanduser()
+        return Path.home() / ".copilot"
+    if cli == "claude":
+        return Path.home() / ".claude"
+    raise HookManifestError(f"unsupported CLI {cli!r}")
+
+
+def hook_config_path(
+    project_root: Path,
+    cli: str,
+    name: str | None = None,
+    scope: Scope = "project",
+) -> Path:
+    """Where ``cli`` keeps hook ``name``'s registration.
+
+    ``scope="project"`` resolves under ``project_root``; ``"user"`` under
+    :func:`cli_home`. Copilot paths are per hook, so ``name`` is required
+    for it.
+    """
+    table = HOOK_CONFIG_PATHS if scope == "project" else USER_HOOK_CONFIG_PATHS
     try:
-        parts = HOOK_CONFIG_PATHS[cli]
+        parts = table[cli]
     except KeyError:
         raise HookManifestError(f"unsupported CLI {cli!r}") from None
-    return project_root.joinpath(*parts)
+    if any("{name}" in part for part in parts):
+        if not name:
+            raise HookManifestError(f"{cli} hook config paths are per hook; pass name")
+        parts = tuple(part.format(name=name) for part in parts)
+    base = project_root if scope == "project" else cli_home(cli)
+    return base.joinpath(*parts)
+
+
+def _existing_copilot_config(path: Path, target: HookTarget) -> Path:
+    """The file in ``path``'s directory that already registers ``target``.
+
+    Upsert by identity extends across the directory: a registration
+    written under another name (an older ``hooks.json``, an operator's
+    hand-made file) is reconciled where it is, never duplicated beside it.
+    Unreadable files are skipped here; they are not ours to judge.
+    """
+    identity = _identity(target.handler)
+    directory = path.parent
+    if not directory.is_dir():
+        return path
+    for candidate in sorted(directory.glob("*.json")):
+        if candidate == path:
+            continue
+        try:
+            data = json.loads(candidate.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            continue
+        hooks = data.get("hooks") if isinstance(data, dict) else None
+        entries = hooks.get(target.event) if isinstance(hooks, dict) else None
+        if not isinstance(entries, list):
+            continue
+        for entry in entries:
+            if isinstance(entry, dict) and any(
+                identity in str(entry.get(shell, "")) for shell in COPILOT_SHELLS
+            ):
+                return candidate
+    return path
 
 
 def load_hook_config(path: Path) -> dict[str, Any]:
@@ -438,16 +555,24 @@ def load_hook_config(path: Path) -> dict[str, Any]:
 
 
 def register_hook(
-    spec: HookSpec, cli: str, project_root: Path, *, dry_run: bool = False
+    spec: HookSpec,
+    cli: str,
+    project_root: Path,
+    *,
+    dry_run: bool = False,
+    scope: Scope = "project",
 ) -> tuple[UpsertResult, Path]:
-    """Register one hook for one CLI in ``project_root``.
+    """Register one hook for one CLI in ``project_root`` (or the user's
+    CLI home with ``scope="user"``).
 
     Returns ``(result, config_path)``. Idempotent by construction: a second
     run reports ``unchanged``, and a run after the handler moved reports
     ``updated`` with the entry rewritten in place -- never a duplicate.
     """
     target = spec.target(cli)
-    path = hook_config_path(project_root, cli)
+    path = hook_config_path(project_root, cli, spec.name, scope)
+    if cli == "copilot":
+        path = _existing_copilot_config(path, target)
     config = load_hook_config(path)
     result = upsert_hook(config, target)
 

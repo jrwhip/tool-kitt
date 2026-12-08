@@ -331,7 +331,7 @@ class TestRegisterHook:
         spec = find_hook_manifest(hooks_dir, "demo")
         result, path = register_hook(spec, "copilot", project)
         assert result == "registered"
-        assert path == project / ".github" / "hooks" / "hooks.json"
+        assert path == project / ".github" / "hooks" / "kitt-demo.json"
         data = json.loads(path.read_text(encoding="utf-8"))
         assert data["version"] == 1
         assert data["hooks"]["agentStop"][0]["type"] == "command"
@@ -347,7 +347,7 @@ class TestRegisterHook:
             (project / ".claude" / "settings.json").read_text(encoding="utf-8")
         )
         copilot = json.loads(
-            (project / ".github" / "hooks" / "hooks.json").read_text(encoding="utf-8")
+            (project / ".github" / "hooks" / "kitt-demo.json").read_text(encoding="utf-8")
         )
         assert "Stop" in claude["hooks"]
         assert "agentStop" in copilot["hooks"]
@@ -418,27 +418,32 @@ class TestCatalogHookManifests:
         spec = find_hook_manifest(CATALOG_HOOKS, "capture-skill-trigger")
         assert spec.target("claude").event == "Stop"
 
-    def test_claude_only_hooks_declare_no_copilot_target(self):
-        """A guard that fails open is worse than no guard.
-
-        Every shipped hook here is Claude-only: the Copilot port of
-        capture-skill-trigger (a separate handler, a separate `agentStop`
-        transcript format) was retired along with the rest of KITT's
-        Copilot surface, so its manifest no longer declares a `copilot`
-        target either. `token-usage` is here for the telemetry flavor of
-        the same rule: its handler parses Claude Code's transcript shape,
-        and a counter that silently returns zero on another CLI is worse
-        than a documented gap, because the report still reads as
-        authoritative.
+    def test_every_hook_declares_its_verified_copilot_event(self):
+        """Copilot parity: every hook has a Copilot target, on the event
+        whose documented payload and output the handler is written for
+        (docs/copilot-hooks.md). A guard that fails open is worse than no
+        guard, so git-branch-guard is pinned to preToolUse, the one
+        Copilot event that can deny a tool call. The capture nudge and
+        token counter are pinned to postToolUse: agentStop can only block,
+        and postToolUse is where the tool name and result are documented.
         """
-        for name in (
-            "capture-skill-trigger",
-            "git-branch-guard",
-            "prompt-log",
-            "token-usage",
-        ):
+        expected = {
+            "capture-skill-trigger": "postToolUse",
+            "git-branch-guard": "preToolUse",
+            "prompt-log": "agentStop",
+            "token-usage": "postToolUse",
+        }
+        for name, event in expected.items():
             spec = find_hook_manifest(CATALOG_HOOKS, name)
-            assert set(spec.targets) == {"claude"}, name
+            assert set(spec.targets) == {"claude", "copilot"}, name
+            assert spec.target("copilot").event == event, name
+            # One handler for both harnesses; the payload decides.
+            assert spec.target("copilot").handler == spec.target("claude").handler
+
+    def test_shell_handler_registers_bash_only_on_copilot(self):
+        spec = find_hook_manifest(CATALOG_HOOKS, "git-branch-guard")
+        entry = render_copilot_entry(spec.target("copilot"))
+        assert set(entry) == {"type", "bash"}
 
     def test_every_declared_handler_renders_a_command(self):
         for spec in discover_hook_manifests(CATALOG_HOOKS):
@@ -453,6 +458,15 @@ class TestCatalogHookManifests:
             for cli in spec.targets:
                 assert register_hook(spec, cli, project)[0] == "registered"
                 assert register_hook(spec, cli, project)[0] == "unchanged"
+
+        # Copilot: one kitt-owned file per hook, each with its own event.
+        copilot_files = sorted((project / ".github" / "hooks").glob("*.json"))
+        assert [p.name for p in copilot_files] == [
+            "kitt-capture-skill-trigger.json",
+            "kitt-git-branch-guard.json",
+            "kitt-prompt-log.json",
+            "kitt-token-usage.json",
+        ]
 
         # All three Stop hooks coexist; none displaced another.
         settings = json.loads(

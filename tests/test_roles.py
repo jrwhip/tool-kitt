@@ -337,10 +337,17 @@ class TestResolution:
     def test_forms(self, token: str, harness: str, expected: str):
         assert REGISTRY.resolve_text(token, harness) == expected
 
-    def test_the_copilot_hook_gap_is_stated_not_dangled(self):
-        text = REGISTRY.resolve_text("{{role:git-guard-registration}}", "copilot")
-        assert "kitt-configure" not in text
-        assert "Copilot" in text
+    def test_copilot_hook_registration_resolves_to_the_configure_skill(self):
+        """The Copilot hook gap is closed: both registration roles name the
+        configure command, which ships to Copilot as a skill."""
+        for role, command in (
+            ("git-guard-registration", "kitt-configure-git-guard"),
+            ("prompt-log-registration", "kitt-configure-prompt-log"),
+        ):
+            assert REGISTRY.resolve_text(f"{{{{role:{role}|invoke}}}}", "copilot") == (
+                f"/{command}"
+            )
+            assert REGISTRY.ships(command, "copilot")
 
     def test_other_placeholders_pass_through(self):
         text = "{{FEEDBACK_DATA}} and {{args}} and {{role:handoff}}"
@@ -367,7 +374,7 @@ class TestResolution:
 
     def test_docs_providers_have_no_install_form(self):
         with pytest.raises(RoleRegistryError, match="no 'install' form"):
-            REGISTRY.resolve_text("{{role:git-guard-registration|install}}", "copilot")
+            REGISTRY.resolve_text("{{role:skill-usage-telemetry|install}}", "copilot")
 
     def test_every_form_is_exercised_by_this_file(self):
         exercised = set()
@@ -470,6 +477,12 @@ NON_ARTIFACT_TOKENS: dict[str, str] = {
     "kitt-eval": "the git author name in evals/golden-req-3/prepare-run.sh",
     "kitt-skill-guard-v1": "the skill-guard scanner version string",
     "kitt-osv-check": "the OSV checker User-Agent",
+    "kitt-capture-skill-trigger": (
+        "Copilot hook file stem, .github/hooks/kitt-capture-skill-trigger.json"
+    ),
+    "kitt-git-branch-guard": "Copilot hook file stem, .github/hooks/kitt-git-branch-guard.json",
+    "kitt-prompt-log": "Copilot hook file stem, .github/hooks/kitt-prompt-log.json",
+    "kitt-token-usage": "Copilot hook file stem, .github/hooks/kitt-token-usage.json",
 }
 """Tokens that look like artifact names and are not. Each entry says
 what it is; keep this list short and honest."""
@@ -988,6 +1001,8 @@ def _load_hook(plugin_root: Path):
     hooks.mkdir(parents=True)
     target = hooks / HOOK_SOURCE.name
     shutil.copy(HOOK_SOURCE, target)
+    # The handler imports its harness adapter from its own directory.
+    shutil.copy(HOOK_SOURCE.parent / "kitt_hook_harness.py", hooks)
     spec = importlib.util.spec_from_file_location("capture_hook_under_test", target)
     assert spec and spec.loader
     module = importlib.util.module_from_spec(spec)

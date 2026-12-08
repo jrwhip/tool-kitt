@@ -5,11 +5,11 @@
 # name it). `kitt build-plugins` emits an artifact to a harness only when
 # `ships` names that harness, so this file is the authority for what each
 # tree carries. Today it reproduces the trees exactly: every skill, command
-# and agent ships to both harnesses except the Claude Code-specific
-# `kitt-configure-*` commands (tier 3 in conversion_manifest.py) and the
-# hooks, which Copilot does not get yet (a known parity gap), and the
-# vendored code-simplifier agent, which ships to Copilot only (Claude Code
-# has the built-in /simplify).
+# and agent ships to both harnesses except the vendored code-simplifier
+# agent, which ships to Copilot only (Claude Code has the built-in
+# /simplify). The hooks and their `kitt-configure-*` commands ship to both
+# since 2026-12-08 (Copilot CLI hook parity; see docs/copilot-hooks.md):
+# on Copilot the commands become skills, and token-usage is partial there.
 #
 # 2026-12-08: the overlap-map verdicts were applied; the retired entries
 # below carry their replacements. kitt-auditors and kitt-meta are retired
@@ -178,17 +178,17 @@ artifacts:
   kitt-configure-capture-skill-hook:
     kind: command
     pack: _core
-    ships: [claude]
+    ships: [claude, copilot]
     roles: []
   kitt-configure-git-guard:
     kind: command
     pack: _core
-    ships: [claude]
+    ships: [claude, copilot]
     roles: [git-guard-registration]
   kitt-configure-prompt-log:
     kind: command
     pack: _core
-    ships: [claude]
+    ships: [claude, copilot]
     roles: [prompt-log-registration]
   kitt-configure-skill-usage-hook:
     kind: command
@@ -203,7 +203,7 @@ artifacts:
   kitt-configure-token-usage-hook:
     kind: command
     pack: _core
-    ships: [claude]
+    ships: [claude, copilot]
     roles: []
   kitt-consider:
     kind: command
@@ -314,17 +314,17 @@ artifacts:
   capture-skill-trigger:
     kind: hook
     pack: _core
-    ships: [claude]
+    ships: [claude, copilot]
     roles: []
   git-branch-guard:
     kind: hook
     pack: _core
-    ships: [claude]
+    ships: [claude, copilot]
     roles: []
   prompt-log:
     kind: hook
     pack: _core
-    ships: [claude]
+    ships: [claude, copilot]
     roles: []
   skill-usage:
     kind: hook
@@ -339,7 +339,7 @@ artifacts:
   token-usage:
     kind: hook
     pack: _core
-    ships: [claude]
+    ships: [claude, copilot]
     roles: []
     extra_files: [token-usage-report.py]
 

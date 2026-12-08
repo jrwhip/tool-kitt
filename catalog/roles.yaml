@@ -280,18 +280,14 @@ roles:
     retirable: false
     providers:
       claude: [{kind: command, artifact: kitt-configure-prompt-log}]
-      copilot:
-        - kind: docs
-          text: "not available on Copilot CLI yet; kitt hooks ship to Claude Code only"
+      copilot: [{kind: command, artifact: kitt-configure-prompt-log}]
 
   git-guard-registration:
     description: Register the git-branch-guard hook in a project.
     retirable: false
     providers:
       claude: [{kind: command, artifact: kitt-configure-git-guard}]
-      copilot:
-        - kind: docs
-          text: "not available on Copilot CLI yet; kitt hooks ship to Claude Code only"
+      copilot: [{kind: command, artifact: kitt-configure-git-guard}]
 
   # -- Stack references ------------------------------------------------------
 
