@@ -1,0 +1,155 @@
+# Role registry
+
+When one kitt artifact hands work to another ("hand the authoring
+mechanics to the skill-authoring skill"), the catalog names a **role**,
+not the artifact. The build resolves each role per harness, so a
+provider can change in one place and every consumer follows on Claude
+Code and on Copilot CLI. If a reference is left dangling, the test
+suite fails.
+
+Source files:
+
+- `catalog/roles.yaml`: role id -> ordered provider chain per harness.
+  The first provider is the primary. Later providers feed the `|chain`
+  form's fallback sentence. `candidates` holds known external
+  providers that are not in any chain yet. They are never resolved.
+- `catalog/artifacts.yaml`: an append-only ledger of every artifact
+  kitt has shipped, with the harnesses it ships to (`ships`) and the
+  roles it fills. Each tree receives an artifact only when `ships`
+  names that harness.
+- `src/kitt/roles.py`: loads both files, validates them against the
+  catalog, and resolves tokens.
+
+Generated: each tree's `kitt-core/data/roles.resolved.json`, which
+hooks read because hooks cannot hold tokens. Each Claude
+`plugin.json` also gets `metadata.kitt.{provides, consumes}`, plus
+`recommends` once a chain names a non-kitt plugin.
+
+## Writing a token
+
+```
+{{role:<id>}}            display phrase, already formatted: `kitt-whats-next`, `/kitt-run-plan`
+{{role:<id>|invoke}}     what a user types: /kitt-run-plan
+{{role:<id>|ref}}        bare identifier (skill, command, or agent dispatch name)
+{{role:<id>|ref:skill}}  for Skill(...); the primary must be a skill
+{{role:<id>|ref:agent}}  for subagent_type=; the primary must be an agent
+{{role:<id>|install}}    install command for the primary's plugin
+{{role:<id>|chain}}      "Use X. If it isn't available, use Y."
+```
+
+The display form brings its own backticks, so don't wrap it in more.
+The other forms are raw, so put backticks around them where the prose
+needs them (`` `{{role:plan-execution|invoke}} <path>` ``).
+
+Tokens resolve only in markdown that the build ships: `commands/`,
+`agents/`, `skills/`, `hooks/`, `scripts/`, `templates/`, and `data/`
+under a pack. Keep them out of these places (T7 enforces this):
+
+- frontmatter `name:` and `description:`, which routing evals read
+  raw;
+- the raw-served crew templates and learnings seeds, which a wheel
+  install serves with no build step;
+- pack READMEs and `_core/context/`, which never ship;
+- any non-markdown file.
+
+In those places, write the artifact name raw. T3 still checks that the
+name exists.
+
+Only the `{{role:` prefix belongs to the registry. Other `{{...}}`
+placeholders, such as the skill templates' `{{FEEDBACK_DATA}}`, pass
+through untouched. The build fails on an unknown role, an unknown
+form, a form the primary's kind cannot answer, and any malformed
+leftover `{{role` text.
+
+## Add a role
+
+1. Add the role to `catalog/roles.yaml` with a `description` and a
+   chain for **both** `claude` and `copilot`. Each chain must end in a
+   terminal provider: a built-in (`builtin-command`, `builtin-agent`,
+   `builtin-mode`), a kitt artifact that ships to that harness
+   (`{kind, artifact}`), or `docs` text. If one harness has no
+   provider, use a `docs` provider that says so plainly; the two
+   hook-registration roles do this on Copilot. Never point a chain at
+   something that is missing from that harness's tree.
+2. Add the role id to the `roles:` list of every ledger entry the
+   chains name. The loader requires the ledger's roles to match the
+   chains exactly.
+3. Replace the raw references in catalog prose with tokens.
+4. Rebuild and run the tests:
+
+   ```
+   uv run kitt build-plugins --out plugins --marketplace-root .
+   uv run pytest -q
+   ```
+
+## Swap a provider
+
+1. In `catalog/roles.yaml`, move the new provider to the front of the
+   role's chain for each harness where it applies. Keep a terminal
+   provider last. An external plugin item looks like this:
+   `{kind: skill, plugin: skill-creator, marketplace:
+   claude-plugins-official, name: skill-creator}`. Put its marketplace
+   under `marketplaces:` if it is not listed there yet. An external
+   provider is never terminal, so a kitt artifact, built-in, or docs
+   entry must follow it.
+2. Each harness gets its own chain. If the new provider doesn't work on
+   Copilot, or nobody has verified that it does, leave the Copilot
+   chain's primary as it is. Parity is the owner's requirement.
+3. If the old artifact no longer appears in any chain for a harness,
+   either retire it there (below) or keep it in the chain as a
+   fallback.
+4. Rebuild and run the tests. Every consumer now names the new
+   provider. T5 fails if catalog prose spells a provider's name raw
+   rather than through a token. The `metadata.kitt.recommends` list in
+   `plugin.json` picks up the new plugin automatically. No hard
+   `dependencies` are emitted, because a missing dependency would
+   disable kitt-core and take its MCP server down.
+
+## Retire an artifact
+
+Never delete a ledger entry. T6 compares the ledger with origin/main
+and fails if an entry is missing.
+
+1. Take the harness out of the artifact's `ships` list and add a
+   `retired` record:
+
+   ```yaml
+   <artifact>:
+     kind: skill
+     pack: _core
+     ships: [copilot]        # still ships where no replacement exists yet
+     roles: [<role>]
+     retired:
+       harnesses: [claude]
+       date: 2026-12-08
+       replaced_by: "role <role> -> <new provider>"
+       reason: "<why>"
+   ```
+
+   If the artifact is retired everywhere, set `ships: []` and delete
+   its files from `catalog/`. If it still ships to some harness, keep
+   the files: the build leaves the artifact out of the retired
+   harness's tree only.
+2. Remove the artifact from the role chains for the retired
+   harnesses. Every role must still resolve on every harness.
+3. Clean up the hand-maintained tables that name it:
+   - `src/kitt/conversion_manifest.py`: the tier rows,
+     `SKILL_WRAPPER_COMMANDS`, and `EXPLICIT_INVOCATION_ONLY_COMMANDS`.
+     T9 holds the ledger's Copilot `ships` equal to the tiers'
+     convertibility.
+   - routing-eval fixtures that expect the artifact.
+   - tests that hard-code its name.
+4. Rebuild and run the tests. T3 lists every raw mention of the
+   artifact that is left anywhere in `catalog/`, `src/`, `docs/`,
+   `evals/`, or the README. T4 lists every mention left in either
+   generated tree.
+
+## What is not here yet
+
+- **T8.** Routing evals do not run per harness, and their fixtures do
+  not use `expected_role` yet. Fixtures still name skills, which stays
+  correct while every primary is a kitt artifact.
+- **Runtime checks.** kitt-doctor has no "Role providers" step yet. No
+  generated "Role providers" table exists in the Copilot README yet.
+- **Copilot hooks.** No kitt hook ships to Copilot. The loader rejects
+  `ships: [copilot]` on a hook until a Copilot hook emitter exists.
