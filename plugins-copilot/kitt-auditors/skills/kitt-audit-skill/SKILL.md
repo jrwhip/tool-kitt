@@ -6,13 +6,13 @@ argument-hint: <skill-path>
 ---
 
 <objective>
-Invoke the skill-auditor subagent to audit the skill at the user's request (from their message) for compliance with Agent Skills best practices.
+Invoke the `skill-auditor` subagent to audit the skill at the user's request (from their message) for compliance with Agent Skills best practices.
 
 This ensures skills follow proper structure (pure XML, required tags, progressive disclosure) and effectiveness patterns.
 </objective>
 
 <process>
-1. Invoke skill-auditor subagent
+1. Invoke the `skill-auditor` subagent
 2. Pass skill path: the user's request (from their message)
 3. Subagent will read updated best practices (including pure XML structure requirements)
 4. Subagent evaluates XML structure quality, required/conditional tags, anti-patterns

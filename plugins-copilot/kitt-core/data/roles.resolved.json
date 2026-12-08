@@ -125,11 +125,11 @@
       "description": "Register the git-branch-guard hook in a project.",
       "primary": {
         "kind": "docs",
-        "name": "not available on Copilot CLI yet (kitt hooks ship to Claude Code only)",
-        "display": "not available on Copilot CLI yet (kitt hooks ship to Claude Code only)"
+        "name": "not available on Copilot CLI yet; kitt hooks ship to Claude Code only",
+        "display": "not available on Copilot CLI yet; kitt hooks ship to Claude Code only"
       },
       "fallbacks": [],
-      "chain": "Not available on Copilot CLI yet (kitt hooks ship to Claude Code only)."
+      "chain": "Not available on Copilot CLI yet; kitt hooks ship to Claude Code only."
     },
     "handoff": {
       "description": "Write or resume a grounded handoff between sessions.",
@@ -225,11 +225,11 @@
       "description": "Register the per-turn prompt-log hook in a project.",
       "primary": {
         "kind": "docs",
-        "name": "not available on Copilot CLI yet (kitt hooks ship to Claude Code only)",
-        "display": "not available on Copilot CLI yet (kitt hooks ship to Claude Code only)"
+        "name": "not available on Copilot CLI yet; kitt hooks ship to Claude Code only",
+        "display": "not available on Copilot CLI yet; kitt hooks ship to Claude Code only"
       },
       "fallbacks": [],
-      "chain": "Not available on Copilot CLI yet (kitt hooks ship to Claude Code only)."
+      "chain": "Not available on Copilot CLI yet; kitt hooks ship to Claude Code only."
     },
     "requirements-format": {
       "description": "Own the REQ document format and its acceptance-criteria bar.",

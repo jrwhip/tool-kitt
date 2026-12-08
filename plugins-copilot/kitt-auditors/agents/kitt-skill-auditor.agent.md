@@ -37,13 +37,13 @@ During audits, prioritize evaluation of:
 </focus_areas>
 
 <critical_workflow>
-**Best-practices grounding** (repo checkout only — these paths are repo-relative and do not exist in a plugin install; when they are absent, audit against the criteria embedded in this document instead of searching the filesystem):
+**Best-practices grounding**: the `kitt-create-agent-skills` skill is the source of these standards. Locate its files (in a plugin install, under the installed plugin's `skills/` directory; in a kitt repo checkout, under the catalog's `_core/skills/`). When they cannot be found, audit against the criteria embedded in this document instead of searching further:
 
-1. Read catalog/_core/skills/kitt-create-agent-skills/SKILL.md for overview (including its Router Pattern section)
-2. Read catalog/_core/skills/kitt-create-agent-skills/references/use-xml-tags.md for required/conditional tags, intelligence rules, XML structure requirements
-3. Read catalog/_core/skills/kitt-create-agent-skills/references/skill-structure.md for YAML, naming, progressive disclosure patterns
-4. Read catalog/_core/skills/kitt-create-agent-skills/references/common-patterns.md for anti-patterns (markdown headings, hybrid XML/markdown, unclosed tags)
-5. Read catalog/_core/skills/kitt-create-agent-skills/references/core-principles.md for XML structure principle, conciseness, and context window principles
+1. Read its SKILL.md for overview (including its Router Pattern section)
+2. Read its references/use-xml-tags.md for required/conditional tags, intelligence rules, XML structure requirements
+3. Read its references/skill-structure.md for YAML, naming, progressive disclosure patterns
+4. Read its references/common-patterns.md for anti-patterns (markdown headings, hybrid XML/markdown, unclosed tags)
+5. Read its references/core-principles.md for XML structure principle, conciseness, and context window principles
 6. Handle edge cases:
    - If reference files are missing or unreadable, note in findings under "Configuration Issues" and proceed with available content
    - If YAML frontmatter is malformed, flag as critical issue

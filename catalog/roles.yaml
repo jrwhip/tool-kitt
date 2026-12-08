@@ -246,7 +246,7 @@ roles:
       claude: [{kind: command, artifact: kitt-configure-prompt-log}]
       copilot:
         - kind: docs
-          text: "not available on Copilot CLI yet (kitt hooks ship to Claude Code only)"
+          text: "not available on Copilot CLI yet; kitt hooks ship to Claude Code only"
 
   git-guard-registration:
     description: Register the git-branch-guard hook in a project.
@@ -255,7 +255,7 @@ roles:
       claude: [{kind: command, artifact: kitt-configure-git-guard}]
       copilot:
         - kind: docs
-          text: "not available on Copilot CLI yet (kitt hooks ship to Claude Code only)"
+          text: "not available on Copilot CLI yet; kitt hooks ship to Claude Code only"
 
   # -- Stack references ------------------------------------------------------
 

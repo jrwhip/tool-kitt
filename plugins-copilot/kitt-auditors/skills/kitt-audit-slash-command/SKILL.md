@@ -6,13 +6,13 @@ argument-hint: <command-path>
 ---
 
 <objective>
-Invoke the slash-command-auditor subagent to audit the slash command at the user's request (from their message) for compliance with best practices.
+Invoke the `slash-command-auditor` subagent to audit the slash command at the user's request (from their message) for compliance with best practices.
 
 This ensures commands follow security, clarity, and effectiveness standards.
 </objective>
 
 <process>
-1. Invoke slash-command-auditor subagent
+1. Invoke the `slash-command-auditor` subagent
 2. Pass command path: the user's request (from their message)
 3. Subagent will read best practices and evaluate the command
 4. Review detailed findings with file:line locations, compliance scores, and recommendations

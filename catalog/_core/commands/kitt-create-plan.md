@@ -2,10 +2,10 @@
 description: Create hierarchical project plans for solo agentic development (briefs, roadmaps, phase plans)
 argument-hint: [what to plan]
 allowed-tools:
-  - Skill(kitt-create-plans)
+  - Skill({{role:planning|ref:skill}})
   - Read
   - Bash
   - Write
 ---
 
-Invoke the create-plans skill for: $ARGUMENTS
+Invoke the {{role:planning}} skill for: $ARGUMENTS

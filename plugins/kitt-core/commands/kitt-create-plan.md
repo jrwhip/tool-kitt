@@ -8,4 +8,4 @@ allowed-tools:
   - Write
 ---
 
-Invoke the create-plans skill for: $ARGUMENTS
+Invoke the `kitt-create-plans` skill for: $ARGUMENTS

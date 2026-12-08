@@ -1,7 +1,7 @@
 ---
 description: Create optimized prompts for Claude-to-Claude pipelines (research -> plan -> implement)
 argument-hint: [task description]
-allowed-tools: Skill(kitt-create-meta-prompts)
+allowed-tools: Skill({{role:meta-prompt-authoring|ref:skill}})
 ---
 
-Invoke the create-meta-prompts skill for: $ARGUMENTS
+Invoke the {{role:meta-prompt-authoring}} skill for: $ARGUMENTS

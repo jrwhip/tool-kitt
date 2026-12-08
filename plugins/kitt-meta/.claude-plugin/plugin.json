@@ -15,7 +15,15 @@
       "provides": [
         "skill-capture"
       ],
-      "consumes": []
+      "consumes": [
+        "command-authoring",
+        "handoff",
+        "hook-authoring",
+        "meta-prompt-authoring",
+        "skill-authoring",
+        "skill-capture",
+        "subagent-authoring"
+      ]
     }
   }
 }

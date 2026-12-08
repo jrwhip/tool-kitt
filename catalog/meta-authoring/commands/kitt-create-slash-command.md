@@ -1,7 +1,7 @@
 ---
 description: Create a new slash command following best practices and patterns
 argument-hint: [command description or requirements]
-allowed-tools: Skill(kitt-create-slash-commands)
+allowed-tools: Skill({{role:command-authoring|ref:skill}})
 ---
 
-Invoke the create-slash-commands skill for: $ARGUMENTS
+Invoke the {{role:command-authoring}} skill for: $ARGUMENTS

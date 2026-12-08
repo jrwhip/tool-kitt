@@ -14,7 +14,13 @@
   "metadata": {
     "kitt": {
       "provides": [],
-      "consumes": []
+      "consumes": [
+        "crew-setup",
+        "git-guard-registration",
+        "project-setup",
+        "prompt-log-registration",
+        "requirements-format"
+      ]
     }
   }
 }

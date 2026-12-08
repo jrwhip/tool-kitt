@@ -4,4 +4,4 @@ argument-hint: [agent idea or description]
 allowed-tools: Skill(kitt-create-subagents)
 ---
 
-Invoke the create-subagents skill for: $ARGUMENTS
+Invoke the `kitt-create-subagents` skill for: $ARGUMENTS

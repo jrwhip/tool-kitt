@@ -5,11 +5,11 @@ infrastructure ships in the `kitt-core` plugin, alongside the MCP server,
 rather than in `meta-authoring`: `configure_hook.py` needs the bundled
 `kitt` package to render registrations, and `kitt-core` is the one plugin
 guaranteed to carry a server bundle for it to run inside via `uv run
---project`. `meta-authoring` keeps the authoring-side `kitt-create-hook`
-command and `kitt-create-hooks` skill; this directory is the machinery
-those author *for*.
+--project`. Authoring hooks is the {{role:hook-authoring}} skill's job
+(the `kitt-meta` plugin's `/kitt-create-hook` command is a shortcut to
+it); this directory is the machinery those author *for*.
 
-**Scope:** `[CLAUDE]` only. Copilot CLI and Gemini CLI both have real hook systems, and a Copilot port of the capture-skill trigger existed here until P2; it was removed with the rest of KITT's Copilot surface and can be restored from history if Copilot support returns.
+**Scope:** `[CLAUDE]` only, which is a known Copilot parity gap: every hook is `ships: [claude]` in the kitt repo's artifact ledger, and the Copilot tree carries no `hooks/` directory. Copilot CLI and Gemini CLI both have real hook systems, and a Copilot port of the capture-skill trigger existed here until P2; it was removed with the rest of KITT's Copilot surface at the time and can be restored from history as the starting point for closing the gap.
 
 Porting a Claude hook to another CLI is not a config change: the event name, config file, input field casing, output schema, and (for anything that reads the transcript) the transcript format all differ, and none of them are things another CLI's own comments should be trusted to describe accurately. Budget a port as a second program, not a rename.
 
@@ -19,7 +19,7 @@ Porting a Claude hook to another CLI is not a config change: the event name, con
 |---|---|---|---|
 | [`prompt-log-hook.py`](#prompt-log-hookpy) | Claude | Stop | Append a one-line per-turn summary to the project's `PROMPT_LOG.md` |
 | [`git-branch-guard.sh`](#git-branch-guardsh) | Claude | PreToolUse | Block `git commit` and `git push` when the current branch does not match an allowed pattern |
-| [`capture-skill-trigger-hook.py`](#capture-skill-trigger-hookpy) | Claude | Stop | Nudge the agent to consider running `kitt-capture-skill` once a session crosses a tool-call threshold |
+| [`capture-skill-trigger-hook.py`](#capture-skill-trigger-hookpy) | Claude | Stop | Nudge the agent to consider running {{role:skill-capture}} once a session crosses a tool-call threshold |
 | [`skill-usage-hook.py`](#skill-usage-hookpy) | Claude | Stop | Count native `Skill` tool invocations into KITT's usage sidecar (names and counts only) |
 | [`token-usage-hook.py`](#token-usage-hookpy) | Claude | Stop | Recompute the session's per-tool token attribution into `~/.kitt/token-usage.json` (names, counts, token figures only) |
 
@@ -189,7 +189,7 @@ The script uses `jq` to parse the hook payload. Install with `brew install jq` o
 
 ### `capture-skill-trigger-hook.py`
 
-Makes `kitt-capture-skill` fire automatically instead of depending on a trigger phrase or the agent happening to offer proactively. The hook itself does not decide what's worth capturing — that judgment stays in the skill, which is the only thing that can actually read the conversation and weigh it. What the hook adds is unconditional asking: once a session crosses a tool-call threshold since the last check (default 8), it injects a nudge for the agent to run the evaluation now, while the context is still fresh.
+Makes {{role:skill-capture}} fire automatically instead of depending on a trigger phrase or the agent happening to offer proactively. The hook itself does not decide what's worth capturing — that judgment stays in the skill, which is the only thing that can actually read the conversation and weigh it. What the hook adds is unconditional asking: once a session crosses a tool-call threshold since the last check (default 8), it injects a nudge for the agent to run the evaluation now, while the context is still fresh.
 
 The nudge is delivered via `hookSpecificOutput.additionalContext`, not `decision: "block"`. A block would force the agent to resolve the hook's objection before the turn can end, which would immediately re-fire on the next Stop if the agent declined (the same tool calls are still in the transcript). `additionalContext` surfaces the same information without needing to be resolved, so the agent can act on it, defer it, or ignore it without the hook fighting the conversation.
 
@@ -232,7 +232,7 @@ All optional.
 
 #### Why not fully autonomous
 
-This hook stops one step short of writing anything itself: the threshold decides *when to ask*, not *when to write*. That keeps the actual capture gated behind the same judgment `kitt-capture-skill` already applies (real effort, durable, likely to recur) rather than writing on every threshold crossing regardless of whether anything worth keeping happened. Whether a higher-trust project should let the threshold trigger the skill directly with no nudge step is an open design question, not a settled one — the hook is built so either direction is a small change (swap `additionalContext` for a direct invocation instruction, or leave it as-is).
+This hook stops one step short of writing anything itself: the threshold decides *when to ask*, not *when to write*. That keeps the actual capture gated behind the same judgment {{role:skill-capture}} already applies (real effort, durable, likely to recur) rather than writing on every threshold crossing regardless of whether anything worth keeping happened. Whether a higher-trust project should let the threshold trigger the skill directly with no nudge step is an open design question, not a settled one — the hook is built so either direction is a small change (swap `additionalContext` for a direct invocation instruction, or leave it as-is).
 
 ### `skill-usage-hook.py`
 

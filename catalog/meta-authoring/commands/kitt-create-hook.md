@@ -1,6 +1,6 @@
 ---
-description: Invoke create-hooks skill for expert guidance on Claude Code hook development
-allowed-tools: Skill(kitt-create-hooks)
+description: Expert guidance on Claude Code hook development
+allowed-tools: Skill({{role:hook-authoring|ref:skill}})
 ---
 
-Invoke the create-hooks skill.
+Invoke the {{role:hook-authoring}} skill.

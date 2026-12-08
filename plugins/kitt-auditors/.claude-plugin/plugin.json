@@ -17,7 +17,12 @@
         "skill-audit",
         "subagent-audit"
       ],
-      "consumes": []
+      "consumes": [
+        "command-audit",
+        "skill-audit",
+        "skill-authoring",
+        "subagent-audit"
+      ]
     }
   }
 }

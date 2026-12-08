@@ -45,7 +45,7 @@ Do NOT run this skill as part of a crew run. It is an out-of-band setup tool, no
 
 6. **Tell the operator what to do next.** Close with a one-liner: "Doctor is read-only. Run the commands above. Re-run doctor to confirm gaps closed."
    - When kitt.yml is missing OR readiness blockers exist (missing specs, missing agent-instructions, etc.), suggest **`/kitt-init-project`** as the single-command fix. It detects, writes kitt.yml + spec stubs + AGENTS.md + per-CLI pointer files + an empty LEARNINGS.md, all preview-then-confirm.
-   - When ONLY kitt.yml is missing (specs and agent-instructions would also be missing under it but the operator wants finer control), suggest `/kitt-create-yml` for just the yml or `/kitt-create-agent-instructions` for the multi-CLI scaffolding.
+   - When ONLY kitt.yml is missing (specs and agent-instructions would also be missing under it but the operator wants finer control), suggest `{{role:crew-setup|invoke}}` for just the yml or `{{role:agent-instructions-bootstrap|invoke}}` for the multi-CLI scaffolding.
    - In workspace mode, when the root file is missing or any member is not ready, suggest **`/kitt-init-project`** from the root: it writes the root files and then offers each member's init in turn.
    - Doctor's read-only contract is preserved because the writers are their own skills.
 

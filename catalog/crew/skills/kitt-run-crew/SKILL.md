@@ -23,9 +23,9 @@ scout  ->  coder  ->  tester  ->  auditor
 <project_setup>
 ## Setup (once per project)
 
-A `project` `kitt.yml` must exist at the project root and parse cleanly (in workspace mode: at the home member's root; see `<workspace_mode>`). Schema and worked example ship with the crew pack: fetch via `mcp__kitt__get_pack_template` (`pack="crew"`, `name="kitt-yml-schema.md"`) and `name="kitt.example.yml"`. Coder and tester specs are instantiated from the pack templates (landed by `/kitt-init-project` or the stub-writer tools) and operator-approved before the first run; agents maintain them thereafter.
+A `project` `kitt.yml` must exist at the project root and parse cleanly (in workspace mode: at the home member's root; see `<workspace_mode>`). Schema and worked example ship with the crew pack: fetch via `mcp__kitt__get_pack_template` (`pack="crew"`, `name="kitt-yml-schema.md"`) and `name="kitt.example.yml"`. Coder and tester specs are instantiated from the pack templates (landed by `{{role:project-setup|invoke}}` or the stub-writer tools) and operator-approved before the first run; agents maintain them thereafter.
 
-Two opt-in project hooks exist: `/kitt-configure-prompt-log` (per-turn log to PROMPT_LOG.md) and `/kitt-configure-git-guard` (blocks commits off `feature/*`). Offer them once on a new project, record the operator's answer in the tracking doc, honor it thereafter.
+Two opt-in project hooks exist: a per-turn prompt log to PROMPT_LOG.md (registration: {{role:prompt-log-registration}}) and a git branch guard that blocks commits off `feature/*` (registration: {{role:git-guard-registration}}). Offer them once on a new project, record the operator's answer in the tracking doc, honor it thereafter.
 </project_setup>
 
 <workspace_mode>
@@ -70,7 +70,7 @@ Runs after REQ resolution pre-flight and before the CRAG pre-step, on every sequ
 2. Ask for one of four answers and wait. **Silence is not approval: no agent dispatch, and no CRAG call, before the answer lands.**
    - **Approve** — proceed to the CRAG pre-step.
    - **Edit** — the operator dictates the correction; the orchestrator rewrites the REQ at its source, re-shows it, and asks again. No round limit.
-   - **Rework** — the requirement is wrong in shape rather than in wording. Stop the run and hand the REQ back to the `kitt-draft-req` skill, which owns the format and the criteria quality bar; re-enter this gate on its output.
+   - **Rework** — the requirement is wrong in shape rather than in wording. Stop the run and hand the REQ back to the {{role:requirements-format}} skill, which owns the format and the criteria quality bar; re-enter this gate on its output.
    - **Cancel** — the requirement is wrong at its root. Leave the REQ in place at `status: pending`, stop, and dispatch nothing. Do not delete it.
 3. Record the outcome on the REQ's Requirements Baseline row in the tracking document: `REQ review: approved <date>, <n> round(s)`, or `REQ review: cancelled <date> — <reason>`.
 
@@ -184,6 +184,6 @@ Run the standard sequence against the frontend project with two differences: the
 - Config: schema `kitt-yml-schema.md` and worked example `kitt.example.yml`, both via `mcp__kitt__get_pack_template` (`pack="crew"`); the workspace-mode rule is under "Path conventions" in the schema
 - Agents: dispatched by name — `crew-scout`, `crew-designer` (conditional), `crew-coder`, `crew-tester`, `crew-auditor`, `crew-evaluator` (definitions ship with this plugin); the `model` for each dispatch comes from `mcp__kitt__resolve_crew_models`, configured under `crew:` in `kitt.yml`
 - Templates: enumerate via `mcp__kitt__list_pack_templates` (`pack="crew"`); fetch via `mcp__kitt__get_pack_template`
-- Scripts and hooks: `scripts/autorun.sh` in this plugin's root; the prompt-log and git-branch-guard hooks ship with the kitt-core plugin and are registered via `/kitt-configure-prompt-log` and `/kitt-configure-git-guard`
+- Scripts and hooks: `scripts/autorun.sh` in this plugin's root; prompt-log hook registration: {{role:prompt-log-registration}}; git-branch-guard hook registration: {{role:git-guard-registration}}
 - Pack overview: the crew pack README (repo checkout only; not shipped in the plugin)
 </reference_index>

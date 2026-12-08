@@ -32,9 +32,9 @@ This meta-skill ships in the KITT `meta-authoring` pack, so it is reachable wher
 Stay in your lane to avoid two skills fighting over one trigger (the `duplicate_skill` trap below):
 
 - **This skill** decides WHAT is worth capturing and WHERE it should live, then crystallizes the lesson. It fires on "capture / save / preserve what we just figured out", "make a skill for this", "so we don't reinvent the wheel".
-- **`kitt-create-agent-skills`** is the authority on HOW to author a high-quality SKILL.md: structure, the router pattern, references vs workflows vs templates, validation. It fires on "how do I write / structure / build a skill".
+- **{{role:skill-authoring}}** is the authority on HOW to author a high-quality SKILL.md: structure, the router pattern, references vs workflows vs templates, validation. It fires on "how do I write / structure / build a skill".
 
-When the captured lesson is large enough to need real structure (multiple workflows, a router, bundled references), hand the authoring mechanics to `kitt-create-agent-skills` rather than restating its guidance here.
+When the captured lesson is large enough to need real structure (multiple workflows, a router, bundled references), hand the authoring mechanics to {{role:skill-authoring}} rather than restating its guidance here.
 </relationship_to_create_agent_skills>
 
 <when_to_capture>
@@ -47,7 +47,7 @@ Trigger phrases from the user: "save this as a skill", "capture this", "preserve
 
 Be proactive. When you notice you just spent a long investigation arriving at a non-obvious result, offer to capture it in one sentence rather than waiting to be asked. Create only on a yes, or when the user already asked.
 
-Do not capture: one-off facts with no reuse, anything an existing skill already covers (update that instead), knowledge the model plainly already has, or pure conversation state. Knowledge that a repo already records in its own code or docs belongs there, not in a skill. In a KITT-configured project, durable project state usually belongs in the project's LEARNINGS.md or a handoff, not a new skill; reach for `kitt-whats-next` when the goal is to resume work, and for this skill when the goal is a reusable capability.
+Do not capture: one-off facts with no reuse, anything an existing skill already covers (update that instead), knowledge the model plainly already has, or pure conversation state. Knowledge that a repo already records in its own code or docs belongs there, not in a skill. In a KITT-configured project, durable project state usually belongs in the project's LEARNINGS.md or a handoff, not a new skill; reach for {{role:handoff}} when the goal is to resume work, and for this skill when the goal is a reusable capability.
 </when_to_capture>
 
 <quick_start>
@@ -79,7 +79,7 @@ cp "$SKILLS_HOME/kitt-capture-skill/templates/captured-skill-template.md" "$DIR/
 2. **Check for duplication.** List existing skills with the quick_start command. If one already covers this area, update it (add a section, sharpen its description) instead of creating a near-duplicate. Two skills fighting over the same trigger is worse than one good skill.
 3. **Choose scope and location.** Apply <location>. Project-specific knowledge goes in that project's skills dir; cross-project knowledge goes in your CLI's user skills dir. When unsure, prefer project scope; promoting later is cheap, leaking repo noise into every session is not.
 4. **Name it and write the description.** Use a verb-noun name (`debug-*`, `wire-*`, `migrate-*`, `find-*`, `setup-*`). The description is the single most important line: it is what makes the skill auto-fire later. Write it in third person and pack it with the real words a future session would use when it hits this problem. A captured skill with a vague description is effort thrown away.
-5. **Write the body.** Pure XML, no markdown headings. Minimum sections: objective, quick_start (the fastest path to the answer), the knowledge with concrete anchors (file:line, exact commands, endpoint paths, code), and a verify step. Write the gotchas and dead ends down explicitly. For anything more elaborate, defer to `kitt-create-agent-skills` per <relationship_to_create_agent_skills>.
+5. **Write the body.** Pure XML, no markdown headings. Minimum sections: objective, quick_start (the fastest path to the answer), the knowledge with concrete anchors (file:line, exact commands, endpoint paths, code), and a verify step. Write the gotchas and dead ends down explicitly. For anything more elaborate, defer to {{role:skill-authoring}} per <relationship_to_create_agent_skills>.
 6. **Make it verifiable.** Code drifts. Include a verify block with the exact command or check that re-proves the knowledge still holds, so a future session can trust it or detect that it went stale. Record provenance and an absolute date.
 7. **Validate and finish.** Run the <success_criteria> checklist. Optionally add a slash command so the skill is easy to call by hand. Set `COMMANDS_HOME` from <cli_paths> for your CLI:
 
@@ -122,7 +122,7 @@ A captured skill earns its keep when it:
 <anti_patterns>
 <pitfall name="diary_not_lesson">Recording the step-by-step of what you did instead of the durable takeaway. Capture the conclusion and the gotchas, not the transcript.</pitfall>
 <pitfall name="weak_description">A vague description means the skill never auto-fires and the effort is wasted. Load the description with the real trigger words.</pitfall>
-<pitfall name="duplicate_skill">Creating a new skill when an existing one should be updated, or restating `kitt-create-agent-skills`. Two skills competing for one trigger is worse than one.</pitfall>
+<pitfall name="duplicate_skill">Creating a new skill when an existing one should be updated, or restating {{role:skill-authoring}}. Two skills competing for one trigger is worse than one.</pitfall>
 <pitfall name="unverifiable">Knowledge with no re-check goes stale silently. Always include a verify step and a date.</pitfall>
 <pitfall name="repo_trivia">Capturing what a repo already documents in its code or docs, or what belongs in LEARNINGS.md / a handoff. Skills are for hard-won, non-obvious, reusable knowledge.</pitfall>
 <pitfall name="wrong_scope">Putting project-specific knowledge in the user-level directory, so every unrelated session sees it. Match scope to <location>.</pitfall>

@@ -5,11 +5,11 @@ infrastructure ships in the `kitt-core` plugin, alongside the MCP server,
 rather than in `meta-authoring`: `configure_hook.py` needs the bundled
 `kitt` package to render registrations, and `kitt-core` is the one plugin
 guaranteed to carry a server bundle for it to run inside via `uv run
---project`. `meta-authoring` keeps the authoring-side `kitt-create-hook`
-command and `kitt-create-hooks` skill; this directory is the machinery
-those author *for*.
+--project`. Authoring hooks is the `kitt-create-hooks` skill's job
+(the `kitt-meta` plugin's `/kitt-create-hook` command is a shortcut to
+it); this directory is the machinery those author *for*.
 
-**Scope:** `[CLAUDE]` only. Copilot CLI and Gemini CLI both have real hook systems, and a Copilot port of the capture-skill trigger existed here until P2; it was removed with the rest of KITT's Copilot surface and can be restored from history if Copilot support returns.
+**Scope:** `[CLAUDE]` only, which is a known Copilot parity gap: every hook is `ships: [claude]` in the kitt repo's artifact ledger, and the Copilot tree carries no `hooks/` directory. Copilot CLI and Gemini CLI both have real hook systems, and a Copilot port of the capture-skill trigger existed here until P2; it was removed with the rest of KITT's Copilot surface at the time and can be restored from history as the starting point for closing the gap.
 
 Porting a Claude hook to another CLI is not a config change: the event name, config file, input field casing, output schema, and (for anything that reads the transcript) the transcript format all differ, and none of them are things another CLI's own comments should be trusted to describe accurately. Budget a port as a second program, not a rename.
 

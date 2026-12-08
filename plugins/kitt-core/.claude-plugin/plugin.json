@@ -29,7 +29,17 @@
         "skill-authoring",
         "subagent-authoring"
       ],
-      "consumes": []
+      "consumes": [
+        "agent-instructions-bootstrap",
+        "crew-setup",
+        "debugging",
+        "hook-authoring",
+        "plan-execution",
+        "planning",
+        "requirements-format",
+        "skill-authoring",
+        "skill-capture"
+      ]
     }
   }
 }
