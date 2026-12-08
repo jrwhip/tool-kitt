@@ -176,6 +176,68 @@ A license text that must travel with a vendored artifact lives at
 directory as owned by the artifact, so it ships exactly where the
 artifact ships.
 
+## Keeping providers current
+
+Upstream plugins and built-ins get renamed and removed, so a weekly
+check compares the registry with the live sources:
+`.github/workflows/provider-drift.yml` runs `kitt provider-drift`
+every Monday at 13:00 UTC (and on demand from the Actions tab). The
+logic is `src/kitt/provider_drift.py`. It checks:
+
+- **Marketplace providers.** For every chain or candidate entry with
+  `plugin:` and `marketplace:`, it shallow-clones the marketplace's
+  repository (the `repo:` under `marketplaces:` in `roles.yaml`),
+  then confirms the plugin is in `.claude-plugin/marketplace.json`
+  and that the item is where its kind expects it:
+  `skills/<name>/SKILL.md`, `agents/<name>.md`, or
+  `commands/<name>.md`. A plugin listed in the marketplace's
+  `renames` map is reported as renamed.
+- **Built-ins.** Claude Code `invoke` values are checked against the
+  command table on code.claude.com/docs/en/commands.md. Copilot CLI
+  commands, built-in agents and key bindings (`Shift+Tab` for plan
+  mode) are checked against the Copilot CLI command reference (the
+  github/docs source, with docs.github.com as a fallback).
+- **Possible new overlaps.** An official plugin (Anthropic-authored,
+  or kept in an Anthropic-owned marketplace's own tree) that no role
+  references is listed when its name and description share at least
+  two keywords with a role, one of them from the role id. Built-ins
+  are compared only with roles whose primary on that harness is a
+  `docs` gap, such as Copilot's `skill-usage-telemetry`.
+- **New upstream.** Official plugins and built-ins that are not in
+  the committed `catalog/official-snapshot.json`.
+
+The exit code is 0 when everything is clean. It is 1 for drift: a
+referenced plugin or item is gone, renamed, or changed kind, or a
+built-in is no longer documented. It is 2 when there is only
+information: overlaps, new upstream entries, or a source that could
+not be fetched. A fetch failure is reported as unknown, never as a
+removal. On 1 or 2 the workflow files the report in the open issue
+labelled `provider-drift`, or opens one if there is none. On 1 the
+run also fails.
+
+Nothing edits `roles.yaml` automatically. To work through the issue:
+
+1. For drift, fix the chain or candidate by hand (Swap a provider,
+   above). Never point a Copilot chain at something unverified there.
+2. For an overlap or a new entry, decide whether it should become a
+   provider or a candidate, or whether it is unrelated.
+3. Refresh the snapshot so the reviewed findings stop being counted,
+   and commit it:
+
+   ```
+   uv run kitt provider-drift --update-snapshot --acknowledge-overlaps
+   ```
+
+   `--update-snapshot` alone refreshes only the plugin and built-in
+   lists. `--acknowledge-overlaps` also records every current overlap
+   as reviewed. Later reports still show those overlaps in a collapsed
+   list, but they no longer affect the exit code. A source that cannot
+   be fetched keeps its previous section in the snapshot.
+
+A new marketplace in a chain or candidate needs a `repo:` entry under
+`marketplaces:`. Without one, the check reports every item from that
+marketplace as unknown.
+
 ## Runtime check: kitt-doctor "Role providers"
 
 kitt-doctor reads the tree's `kitt-core/data/roles.resolved.json` and

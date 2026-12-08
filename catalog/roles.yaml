@@ -30,10 +30,16 @@
 schema: 1
 harnesses: [claude, copilot]
 
+# `repo` is the GitHub repository that hosts the marketplace; the weekly
+# provider-drift check (`kitt provider-drift`) clones it to confirm every
+# plugin item named below still exists.
 marketplaces:
   claude-plugins-official:
+    repo: anthropics/claude-plugins-official
     claude: auto-added
     copilot: copilot plugin marketplace add anthropics/claude-plugins-official
+  knowledge-work-plugins:
+    repo: anthropics/knowledge-work-plugins
 
 roles:
   # -- Authoring ------------------------------------------------------------
