@@ -4,7 +4,23 @@ capture-skill-trigger-hook.py
 
 Nudges the agent to consider running the kitt-capture-skill skill after a
 session has accumulated enough tool calls that a real, hard-won lesson may
-have come out of it. Designed as a Stop hook for Claude Code.
+have come out of it. Runs as a Stop hook on Claude Code and as a
+postToolUse hook on GitHub Copilot CLI; the payload shape is detected per
+call by kitt_hook_harness.py beside this file.
+
+Two harnesses, two counting strategies, one nudge:
+
+* Claude Code (Stop): count ``tool_use`` blocks in the transcript since
+  the last checkpoint, then inject the nudge through
+  ``hookSpecificOutput.additionalContext``.
+* Copilot CLI (postToolUse): Copilot's ``agentStop`` output can only
+  ``block`` (forcing another turn with the reason as the prompt) or
+  allow; it has no non-blocking context channel, and its transcript
+  format is undocumented. ``postToolUse`` is documented to accept a
+  top-level ``additionalContext``, and it fires once per tool call, so
+  the hook counts invocations itself (per session, in the state file)
+  and emits ``{"additionalContext": ...}`` on the call that crosses the
+  threshold. No transcript is read on Copilot.
 
 Why a nudge and not an automatic capture: the decision of WHAT is worth
 capturing is a judgment call (was this actually hard-won, is it durable, is
@@ -90,6 +106,13 @@ import os
 import sys
 from pathlib import Path
 from typing import Any
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from kitt_hook_harness import (
+    HookPayload,
+    additional_context_output,
+    normalize,
+)
 
 logger = logging.getLogger("capture_skill_trigger_hook")
 logging.basicConfig(level=logging.WARNING, format="[capture-skill-trigger-hook] %(message)s")
@@ -202,7 +225,7 @@ def capture_skill_names() -> tuple[str, ...]:
     return _CAPTURE_SKILL_NAMES
 
 
-def skill_installed(cwd: str) -> bool:
+def skill_installed(cwd: str, harness: str = "claude") -> bool:
     """Check whether a capture-skill is reachable from this project or the
     user's global Claude config. Checks both the KITT-pack name
     (``kitt-capture-skill``) and the unprefixed ``capture-skill`` name a
@@ -218,13 +241,40 @@ def skill_installed(cwd: str) -> bool:
         Path(cwd) / ".claude" / "skills",
         Path(os.path.expanduser("~")) / ".claude" / "skills",
     ]
+    if harness == "copilot":
+        roots.extend(copilot_skill_roots(cwd))
     return any((root / name).is_dir() for root in roots for name in capture_skill_names())
 
 
-def resolve_state_path(cwd: str) -> Path:
+def copilot_skill_roots(cwd: str) -> list[Path]:
+    """Where Copilot CLI can load a skill from, beyond the ``.claude``
+    roots it also reads: the project's ``.github/skills``, the user's
+    ``~/.copilot/skills`` (``$COPILOT_HOME`` honored), every installed
+    plugin's ``skills/``, and this hook's own plugin (kitt-core ships the
+    capture skill beside this hooks/ directory)."""
+    copilot_home = Path(
+        os.environ.get("COPILOT_HOME", "").strip()
+        or Path(os.path.expanduser("~")) / ".copilot"
+    )
+    roots = [
+        Path(cwd) / ".github" / "skills",
+        copilot_home / "skills",
+        Path(__file__).resolve().parent.parent / "skills",
+    ]
+    installed = copilot_home / "installed-plugins"
+    if installed.is_dir():
+        roots.extend(sorted(installed.glob("*/*/skills")))
+    return roots
+
+
+def resolve_state_path(cwd: str, harness: str = "claude") -> Path:
     override = os.environ.get("CAPTURE_SKILL_HOOK_STATE_PATH", "").strip()
     if override:
         return Path(override)
+    if harness == "copilot":
+        # Beside, not inside, .github/hooks/: Copilot loads every
+        # .github/hooks/*.json as hook configuration.
+        return Path(cwd) / ".github" / ".capture-skill-hook-state.json"
     return Path(cwd) / ".claude" / ".capture-skill-hook-state.json"
 
 
@@ -268,22 +318,48 @@ def nudge_skill_phrase() -> str:
     return FALLBACK_SKILL_PHRASE
 
 
-def emit_nudge(count: int) -> None:
-    output = {
-        "hookSpecificOutput": {
-            "hookEventName": "Stop",
-            "additionalContext": NUDGE_TEMPLATE.format(
-                count=count, skill=nudge_skill_phrase()
-            ),
-        }
-    }
+def emit_nudge(count: int, harness: str = "claude") -> None:
+    text = NUDGE_TEMPLATE.format(count=count, skill=nudge_skill_phrase())
+    output = additional_context_output(
+        "copilot" if harness == "copilot" else "claude", "Stop", text
+    )
     print(json.dumps(output))
+
+
+def run_copilot(payload: HookPayload) -> None:
+    """postToolUse on Copilot CLI: one invocation is one tool call.
+
+    State per session: ``calls_since_nudge``. Crossing the threshold
+    emits the nudge and resets the counter, so a declined nudge is not
+    repeated until another threshold's worth of work has happened.
+    """
+    cwd = payload.cwd or os.getcwd()
+    if not skill_installed(cwd, "copilot"):
+        return
+    session_id = payload.session_id or "unknown-session"
+    state_path = resolve_state_path(cwd, "copilot")
+    state = load_state(state_path)
+    session_state = state.get(session_id)
+    if not isinstance(session_state, dict):
+        session_state = {}
+    count = int(session_state.get("calls_since_nudge", 0) or 0) + 1
+
+    if count >= resolve_threshold():
+        emit_nudge(count, "copilot")
+        count = 0
+    state[session_id] = {"calls_since_nudge": count}
+    save_state(state_path, state)
 
 
 # -- Main ---------------------------------------------------------------------
 
 def main() -> None:
-    payload = load_stdin()
+    raw = load_stdin()
+    normalized = normalize(raw)
+    if normalized.harness == "copilot":
+        run_copilot(normalized)
+        return
+    payload = raw
     cwd = payload.get("cwd", os.getcwd())
     session_id = payload.get("session_id", "")
     transcript_path = payload.get("transcript_path", "")
