@@ -58,13 +58,15 @@ frontend:
 - Clean URLs are automatic. A request for `/about` is served `about.html`. If there is no `about.html`, Amplify redirects to `/about/` and serves `about/index.html`. `/about/` serves `about/index.html`.
 - `tools/serve.mjs` reproduces those rules, so links behave the same locally and deployed.
 - Redirects and rewrites are JSON rules in the Amplify console (Hosting, Rewrites and redirects). They belong to the app, not to a branch.
-- Add this rule so a missing path answers with the site's `404.html` and status 404. Keep it last in the list.
+- Add this rule so a missing path answers with the site's `404.html` and status 404, at the address that was requested. Keep it last in the list.
 
 ```json
 [
-  { "source": "/<*>", "status": "404", "target": "/404.html", "condition": null }
+  { "source": "/<*>", "status": "404-200", "target": "/404.html", "condition": null }
 ]
 ```
+
+- Use status `404-200`, not `404`. Amplify's API reference calls `404-200` a "404 rewrite rule" and `404` a "404 redirect rule". A `404` rule answers a missing path with a `302` to `/404.html`, which then answers `200`, so the address bar changes and the missing page is never reported as missing. AWS's own "custom 404 page" example uses `404`; do not copy it.
 
 - Never add the single-page-app rewrite (any rule that sends `/<*>` or a catch-all pattern to `/index.html` with status `200`) to a multi-page site. Every mistyped URL would answer 200 with the home page, and search engines would index the home page under every broken link.
 - AWS's documentation states that Amplify Hosting adds a rewrite of unknown paths to `/index.html` to new apps by default. On first deploy, open the rule list, delete that rule, and add the 404 rule above. Until this is done, every wrong URL shows the home page.
@@ -119,7 +121,7 @@ Run this once per site, on the first deploy, and record the answers in the coder
 
 1. The build passes and the log shows the expected commands.
 2. `/`, one clean URL (`/about`) and one asset URL answer 200.
-3. The default rewrite to `/index.html` is gone from the rule list, the 404 rule is in it, and a nonsense path answers 404 with the site's 404 page, not the home page.
+3. The default rewrite to `/index.html` is gone from the rule list, the `404-200` rule is in it, and a nonsense path answers 404 directly (no `302`) with the site's 404 page, not the home page.
 4. Files that must stay private (`/package.json`, `/tests/site.js`) answer 404.
 5. Headers from `customHttp.yml` are present.
 6. `BASE_URL=<branch URL> npx playwright test --grep-invert @visual` passes.
