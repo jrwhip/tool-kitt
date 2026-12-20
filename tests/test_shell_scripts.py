@@ -8,7 +8,7 @@ word that bash reads as an opening quote, so the whole file failed
 ``bash -n`` -- and its resume pipeline reported the trailing ``tee``'s
 exit status instead of the CLI's, leaving the Ctrl+C branch dead.
 
-Two things are checked:
+Three things are checked:
 
 a. **Every catalog shell script parses.** ``bash -n`` over each ``*.sh``.
    The scripts target zsh, but they advertise portability ("test before
@@ -18,10 +18,17 @@ b. **autorun.sh keeps its exit-status mechanism.** The pipeline's real
    ``PIPESTATUS`` because zsh spells that array differently and pipefail
    is spelled identically in both shells). Losing that line silently
    reverts EXIT_CODE to the last ``tee``'s always-zero status.
+c. **autorun.sh stops on the crew's stop lines.** A fake ``CLI_RESUME_CMD``
+   prints a canned session tail and the exit code is asserted: an
+   escalation line exits 4 (and outranks a BLOCKED verdict), a BLOCKED
+   verdict exits 3 unless ``BLOCKED_STOPS=false``, and the backlog-complete
+   line exits 5. Run under every available shell the script claims.
 """
 
 from __future__ import annotations
 
+import os
+import shutil
 import subprocess
 from pathlib import Path
 
@@ -66,3 +73,82 @@ def test_autorun_surfaces_the_pipeline_exit_status():
     is misreported as "reason unclear".
     """
     assert "set -o pipefail" in AUTORUN.read_text(encoding="utf-8")
+
+
+ESCALATION_LINE = "## Crew Escalation: REQ-042 — acceptance criteria contradict the spec"
+BLOCKED_LINE = "## PR Readiness Verdict: BLOCKED"
+COMPLETE_LINE = "## Crew Backlog Complete"
+
+AUTORUN_SHELLS = [shell for shell in ("bash", "zsh") if shutil.which(shell)]
+
+
+def run_autorun(
+    tmp_path: Path, shell: str, session_tail: str, **env_overrides: str
+) -> subprocess.CompletedProcess[str]:
+    """Run autorun.sh once against a fake CLI that prints ``session_tail``.
+
+    ``osascript`` is stubbed on PATH so a match never raises a real macOS
+    notification during the test run.
+    """
+    work_dir = tmp_path / "work"
+    work_dir.mkdir()
+    fake_bin = tmp_path / "bin"
+    fake_bin.mkdir()
+    osascript = fake_bin / "osascript"
+    osascript.write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
+    osascript.chmod(0o755)
+    tail_file = tmp_path / "session_tail.txt"
+    tail_file.write_text(session_tail + "\n", encoding="utf-8")
+
+    env = {
+        "PATH": f"{fake_bin}{os.pathsep}{os.environ['PATH']}",
+        "HOME": str(tmp_path),
+        "WORK_DIR": str(work_dir),
+        "CLI_RESUME_CMD": f"cat '{tail_file}'",
+        **env_overrides,
+    }
+    return subprocess.run(
+        [shell, str(AUTORUN)],
+        capture_output=True,
+        text=True,
+        env=env,
+        timeout=30,
+        check=False,
+    )
+
+
+@pytest.mark.parametrize("shell", AUTORUN_SHELLS)
+def test_autorun_exits_4_on_a_crew_escalation(tmp_path: Path, shell: str):
+    result = run_autorun(tmp_path, shell, f"working...\n{ESCALATION_LINE}")
+    assert result.returncode == 4, result.stdout + result.stderr
+
+
+@pytest.mark.parametrize("shell", AUTORUN_SHELLS)
+def test_autorun_escalation_outranks_a_blocked_verdict(tmp_path: Path, shell: str):
+    result = run_autorun(tmp_path, shell, f"{BLOCKED_LINE}\n{ESCALATION_LINE}")
+    assert result.returncode == 4, result.stdout + result.stderr
+
+
+@pytest.mark.parametrize("shell", AUTORUN_SHELLS)
+def test_autorun_exits_3_on_a_blocked_verdict_by_default(tmp_path: Path, shell: str):
+    result = run_autorun(tmp_path, shell, BLOCKED_LINE)
+    assert result.returncode == 3, result.stdout + result.stderr
+
+
+@pytest.mark.parametrize("shell", AUTORUN_SHELLS)
+def test_autorun_skips_the_blocked_check_when_blocked_stops_is_false(
+    tmp_path: Path, shell: str
+):
+    """Under orchestrator triage a BLOCKED verdict is routed, not a stop.
+
+    With nothing else in the tail the session falls through to the
+    "reason unclear" exit, which proves the BLOCKED branch did not fire.
+    """
+    result = run_autorun(tmp_path, shell, BLOCKED_LINE, BLOCKED_STOPS="false")
+    assert result.returncode == 1, result.stdout + result.stderr
+
+
+@pytest.mark.parametrize("shell", AUTORUN_SHELLS)
+def test_autorun_exits_5_when_the_backlog_is_complete(tmp_path: Path, shell: str):
+    result = run_autorun(tmp_path, shell, f"REQ-007 merged\n{COMPLETE_LINE}")
+    assert result.returncode == 5, result.stdout + result.stderr

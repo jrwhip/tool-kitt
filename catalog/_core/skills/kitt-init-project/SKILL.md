@@ -60,7 +60,11 @@ Do NOT run during a crew run. This is setup, not runtime.
 
 7. **On confirm: run the writes in sequence**, surfacing each tool's output as it returns. Order matters because each step's success is a precondition for the next:
 
-   a. `mcp__kitt__propose_kitt_yml` -> `mcp__kitt__write_kitt_yml`. The proposed YAML lands first because everything else references it.
+   a. `mcp__kitt__propose_kitt_yml` -> operator gates -> preview -> `mcp__kitt__write_kitt_yml`. The `kitt.yml` lands first because everything else references it. After the proposal returns, ask the operator once about the crew's two operator gates, explained plainly, with the attended setting as the default:
+      - **REQ review** (`req_review`). `per_run` (default): you approve each requirement when its crew run starts. `pre_approved`: you read and approve a batch of requirements ahead of time (through `/kitt-draft-req`), and a run proceeds on any requirement whose recorded approval still matches its text; editing a requirement voids its approval.
+      - **Blocker triage** (`blocker_triage`). `operator` (default): a failed audit waits for you to assign each blocker. `orchestrator`: each blocker goes to the agent the auditor named as its owner, and you are called only for blockers that need a human decision or survive two fix cycles.
+
+      The proposal carries a `crew.gates` block at the attended defaults: set its two values to the operator's answer (keep both keys even when they stay at the defaults, so the choice is visible, and drop the block's TODO comments, which the answer settles), show the result verbatim, and on the operator's yes write exactly that text. When they choose `orchestrator`, tell them that an unattended `autorun.sh` loop on this project runs with `BLOCKED_STOPS=false`, so a BLOCKED audit the orchestrator is already routing does not stop it.
 
    b. `mcp__kitt__write_spec_stubs` with three arguments: `target_dir` (the absolute target directory), `detection_json` (the `detect_stack` output verbatim), and `target_path` (the target's path relative to the workspace exactly as it appears in the detection's `targets` list, `.` for the workspace root). All three are required; the tool picks the per-stack template from the profile that `target_path` names. Stack-appropriate specs land in `<target>/specs/`.
 
@@ -74,7 +78,7 @@ Do NOT run during a crew run. This is setup, not runtime.
 
    If any write returns an `Error:` string, surface it, stop the sequence, and tell the operator which step failed. Do not silently continue.
 
-   **7-W (workspace root).** On confirm of the workspace-root plan: (a) `mcp__kitt__propose_kitt_yml` with target `.` -> `mcp__kitt__write_kitt_yml` at `<workspace_root>`; the proposal is a `workspace` file, show it verbatim and keep its TODO comments. (b) Skip the spec, tracking-doc, and handoff-contract stubs; the tools refuse at a workspace root by design. (c) Draft and write the root `AGENTS.md` in the workspace shape, the two one-line pointer files, and `.github/copilot-instructions.md`, checking each destination first. (d) `mcp__kitt__seed_learnings` with `<workspace_root>` and the union of the members' stack tags (`angular`, `fastapi`, `turbo-jam`; whichever apply). (e) **Member loop:** for each member lacking setup, print `Initializing KITT setup for <workspace_root>/<path>.` and run steps 3 to 7 with that member as the target and the member itself as the workspace (it is its own repository, so its Copilot file lands at `<member>/.github/copilot-instructions.md`, not at the container root), each with its own confirm. The operator may skip a member; record the skip in the final report.
+   **7-W (workspace root).** On confirm of the workspace-root plan: (a) `mcp__kitt__propose_kitt_yml` with target `.` -> `mcp__kitt__write_kitt_yml` at `<workspace_root>`; the proposal is a `workspace` file, show it verbatim and keep its TODO comments. A workspace file carries no `crew` section, so the gates question waits for each member's own init. (b) Skip the spec, tracking-doc, and handoff-contract stubs; the tools refuse at a workspace root by design. (c) Draft and write the root `AGENTS.md` in the workspace shape, the two one-line pointer files, and `.github/copilot-instructions.md`, checking each destination first. (d) `mcp__kitt__seed_learnings` with `<workspace_root>` and the union of the members' stack tags (`angular`, `fastapi`, `turbo-jam`; whichever apply). (e) **Member loop:** for each member lacking setup, print `Initializing KITT setup for <workspace_root>/<path>.` and run steps 3 to 7 with that member as the target and the member itself as the workspace (it is its own repository, so its Copilot file lands at `<member>/.github/copilot-instructions.md`, not at the container root), each with its own confirm. The operator may skip a member; record the skip in the final report.
 
 8. **On non-confirm: do nothing.** Report no files written.
 
@@ -99,7 +103,7 @@ Use plain markdown sections. Render proposed file contents inside fenced code bl
 You MAY:
 - Call `mcp__kitt__detect_stack`.
 - Read `../../data/doctor-recommendations.yaml` (relative to this skill's base directory), `.ai-cli/kitt.lock.yaml`, and the three CLI MCP configs to build recommendations by hand.
-- Call `mcp__kitt__propose_kitt_yml`, `mcp__kitt__write_kitt_yml`.
+- Call `mcp__kitt__propose_kitt_yml`, `mcp__kitt__write_kitt_yml`, setting the proposed `crew.gates` values to the operator's answer before the preview.
 - Call `mcp__kitt__write_spec_stubs`.
 - Call `mcp__kitt__write_tracking_doc_stub` and `mcp__kitt__write_handoff_contract_stub` to drop the pack-shipped templates so role agents never have to filesystem-search for them at run time.
 - Draft the agent-instructions files' content directly and write them with the Write tool at their documented destinations, after checking for and refusing to silently overwrite existing files.
@@ -112,5 +116,5 @@ You MAY NOT:
 - Install KITT packs (`/plugin install ...`) or external MCPs on the operator's behalf. Those commands change `~/.claude.json` and must remain operator-driven.
 - Create parent directories beyond `<target>/specs/`. The target itself must already exist.
 - Write spec stubs, a tracking document, or a handoff contract at a workspace root. Those are per-member documents; the stub tools refuse the root and so do you.
-- Modify proposed file contents between propose and write. The operator confirms specific strings; those exact strings are what land.
+- Change a file's contents after its preview. The operator confirms specific strings; those exact strings are what land.
 </role_boundaries>

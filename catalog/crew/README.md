@@ -48,7 +48,7 @@ The crew decomposes work into four roles. Each role is a separate agent with a s
 1. **Scout.** Reads the project's spec documents, the requirements source, and the codebase. Produces a structured discovery report. Read-only except for status updates to the tracking document.
 2. **Coder.** Implements one REQ at a time against the coder spec. Updates tracking-doc status. Maintains the coder spec when `spec_writes` is ON. Does not write tests.
 3. **Tester.** Generates tests for the just-implemented REQ against the tester spec. Maintains the tester spec when `spec_writes` is ON. Records coverage status. Does not modify production code.
-4. **Auditor.** Reads everything (specs, tracking doc, handoff contract, audit report history) and decides UNBLOCKED or BLOCKED. Runs once per gate (a gate is not iterative; the merge decision is downstream of the audit report). Writes the audit report.
+4. **Auditor.** Reads everything (specs, tracking doc, handoff contract, audit report history) and decides UNBLOCKED or BLOCKED. Tags every BLOCKER with an `owner:` naming who fixes it. Runs once per gate (a gate is not iterative; the merge decision is downstream of the audit report). Writes the audit report.
 
 A fifth, **conditionally dispatched** role exists for projects that declare `specs.design_spec` in `kitt.yml`: the **Designer** (`kitt-crew-designer.md`) maintains the visual spec, derives per-REQ appearance acceptance criteria, and writes the `@visual` regression tests the auditor runs at the gate. Baseline approval is operator-only. Backend-only projects never dispatch it.
 
@@ -143,6 +143,17 @@ The Atlassian cloud_id is **not** stored in `kitt.yml`. It is machine-level stat
 The orchestrator re-fetches the REQ body fresh on every agent dispatch (scout, coder, tester, auditor). Operator edits made mid-crew are picked up by the next agent.
 
 Doctor surfaces `requirements.local_path_missing` (warning) when `source: local` and the path is absent, and `requirements.jira_mode_advisory` (informational notice) when `source: jira` so the operator sees that both install paths for Atlassian access are documented. The orchestrator's runtime pre-flight is the real check; the crew aborts before scout dispatch with an actionable error if no Atlassian site is accessible (or if too many are).
+
+## Operator gates and unattended runs
+
+A crew run holds two operator gates, each set per project in `kitt.yml` under `crew.gates` and never in session. `/kitt-init-project` asks about both once, at setup.
+
+- **REQ review** (`req_review`). `per_run` (default): the operator approves each REQ when its crew run starts. `pre_approved`: the operator reads and approves a batch of REQs ahead of time (`/kitt-draft-req` shows each one and calls `approve_reqs` on the operator's word), and a run proceeds on any REQ whose `approved:` stamp still matches its text. An edited REQ, or one never stamped, goes through the normal review gate. Jira-sourced REQs have no frontmatter to stamp, so they are always reviewed per run.
+- **Blocker triage** (`blocker_triage`). `operator` (default): a BLOCKED audit stops for the operator to assign each blocker. `orchestrator`: the orchestrator routes each BLOCKER by the auditor's `owner:` tag and calls the operator for an `operator` tag, a missing tag, a `spec` finding while `spec_writes` is off, or a finding that survives two fix cycles.
+
+Designer baseline approval and the audit stay mandatory; no setting skips them.
+
+**Backlog runs.** With local REQ files, the orchestrator can work a backlog unattended: `next_ready_req` picks the next REQ (`status: pending`, every `depends_on` done, approved when the project pre-approves, lowest `priority` first), and on an UNBLOCKED audit `set_req_status` marks it `status: done`. `scripts/autorun.sh` keeps such a run going across rate-limit windows. It stops with exit `4` on the orchestrator's `## Crew Escalation:` line and with exit `5` when the backlog is complete; a project with orchestrator triage sets `BLOCKED_STOPS=false` so a BLOCKED audit the orchestrator is already routing does not stop the loop. Full exit-code table: `scripts/README.md`.
 
 ## Project configuration: `kitt.yml`
 

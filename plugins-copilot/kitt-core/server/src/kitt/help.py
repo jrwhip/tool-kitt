@@ -21,7 +21,7 @@ from .catalog import (
 HELP_TOPICS = {
     "overview": "What KITT is, and what it deliberately is not",
     "packs": "The seven catalog packs and the profiles over them",
-    "tools": "The 23 MCP tools, by group",
+    "tools": "The 28 MCP tools, by group",
     "cli": "The kitt command line surface",
     "learnings": "The learnings corpus, retrieval, and curation",
 }
@@ -84,7 +84,7 @@ def _help_overview(workspace: Path | None = None) -> str:
         "",
         "Two halves:",
         "",
-        "  MCP server   23 tools. Every one is deterministic work the model",
+        "  MCP server   28 tools. Every one is deterministic work the model",
         "               cannot do from context alone: reading and writing a",
         "               shared corpus, validating a contract against a",
         "               schema, scanning files, scoring routing fixtures.",
@@ -162,7 +162,7 @@ def _help_packs(workspace: Path | None = None) -> str:
 
 def _help_tools(workspace: Path | None = None) -> str:
     lines = [
-        "MCP TOOLS (23)",
+        "MCP TOOLS (28)",
         "",
         "LEARNINGS (5)",
         "",
@@ -175,7 +175,7 @@ def _help_tools(workspace: Path | None = None) -> str:
         "                          corpus (angular, fastapi, turbo-jam).",
         "  curate_learnings        Deduplicate and compact an existing corpus.",
         "",
-        "CREW SUBSTRATE (7)",
+        "CREW SUBSTRATE (12)",
         "",
         "  detect_stack            Scan a workspace and return detection JSON.",
         "  propose_kitt_yml        Turn detection JSON into a proposed kitt.yml.",
@@ -186,6 +186,14 @@ def _help_tools(workspace: Path | None = None) -> str:
         "  write_handoff_contract_stub  Frontend handoff-contract stub.",
         "  validate_scout_contract      Validate a scout contract file. This",
         "                          is the crew's gate: invalid means stop.",
+        "  resolve_crew_models     Per-role models for one REQ, plus the",
+        "                          kitt.yml `crew.gates` settings.",
+        "  approve_reqs            Stamp operator approval (a hash of the",
+        "                          REQ text) into REQ frontmatter.",
+        "  check_req_approval      Is a REQ's approval current, stale, or",
+        "                          missing.",
+        "  set_req_status          Record pending | in_progress | done.",
+        "  next_ready_req          Next REQ a backlog run should take.",
         "",
         "  detect_stack feeds propose_kitt_yml and write_kitt_yml; both",
         "  require its output as `detection_json`.",

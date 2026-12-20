@@ -6,13 +6,13 @@ Orchestration scripts for the crew pack. These are not agents or skills; they ar
 
 | Script | Purpose | When to use |
 |---|---|---|
-| `autorun.sh` | Unattended-run loop for long AI CLI sessions. Detects rate-limit exits, waits for the reset window, and resumes automatically. CLI-agnostic via environment-variable overrides. | Multi-hour crew runs that outlast a single rate-limit window; overnight runs. |
+| `autorun.sh` | Unattended-run loop for long AI CLI sessions. Detects rate-limit exits, waits for the reset window, and resumes automatically; stops on questions, crew escalations, BLOCKED verdicts, and backlog completion. CLI-agnostic via environment-variable overrides. | Multi-hour crew runs that outlast a single rate-limit window; overnight runs. |
 
 A migration-specific pack is not part of KITT; one that composes on top of this pack would carry its own script inventory.
 
 ## `autorun.sh`
 
-Unattended-run loop for long AI CLI sessions. Detects rate-limit exits, waits for the reset window, and resumes automatically. Stops and notifies when the CLI is asking for human input. Otherwise exits with an informative code for supervised review.
+Unattended-run loop for long AI CLI sessions. Detects rate-limit exits, waits for the reset window, and resumes automatically. Stops and notifies when the CLI is asking for human input, when the crew escalates to a person, when the auditor blocks a gate, or when a backlog run finishes. Otherwise exits with an informative code for supervised review.
 
 CLI-agnostic by design. Defaults target Claude Code (`claude --resume -y`, Claude Code's rate-limit and question phrasing), but every CLI-specific value is overridable via an environment variable. Point it at any CLI that supports resumable sessions and produces matchable rate-limit output.
 
@@ -48,7 +48,15 @@ CLI-agnostic by design. Defaults target Claude Code (`claude --resume -y`, Claud
 | `RATE_LIMIT_PATTERN` | `You've hit your limit\|resets [0-9]+[ap]m` | Extended regex applied to the session output tail to detect rate-limit exits. |
 | `RESET_TIME_PATTERN` | `[0-9]+[ap]m` | Extended regex matching the reset-time token itself. Used to compute an accurate wait window. |
 | `NEEDS_INPUT_PATTERN` | see script | Extended regex matching phrases the CLI uses when it needs human direction. Rate-limit detection takes precedence. |
-| `BLOCKED_PATTERN` | `PR Readiness Verdict: *BLOCKED` | Extended regex applied to the session output tail to detect a BLOCKED audit verdict. On match the script exits `3` instead of resuming. The default matches the crew auditor's verdict line without matching `UNBLOCKED`. |
+| `BLOCKED_PATTERN` | `PR Readiness Verdict: *BLOCKED` | Extended regex applied to the session output tail to detect a BLOCKED audit verdict. On match the script exits `3` instead of resuming. The default matches the crew auditor's verdict line without matching `UNBLOCKED`. Skipped when `BLOCKED_STOPS` is `false`. |
+| `ESCALATION_PATTERN` | `## Crew Escalation:` | Extended regex applied to the session output tail to detect the crew orchestrator stopping for a person (`## Crew Escalation: <REQ-ID or backlog> — <reason>`). On match the script exits `4`. Checked before `BLOCKED_PATTERN`. |
+| `COMPLETE_PATTERN` | `## Crew Backlog Complete` | Extended regex applied to the session output tail to detect the end of a backlog run. On match the script exits `5` instead of resuming into a finished backlog. |
+
+### Optional environment variables (gate behavior)
+
+| Variable | Default | Purpose |
+|---|---|---|
+| `BLOCKED_STOPS` | `true` | Whether a `BLOCKED_PATTERN` match stops the loop (exit `3`). Set to `false` for projects with `crew.gates.blocker_triage: orchestrator` in `kitt.yml`: there a BLOCKED verdict is routed to fixing agents and the session keeps working, so the escalation line is the stop signal. Any value other than `false` keeps the check on. Leaving it `true` on an orchestrator-triage project only stops early, which is safe; setting it `false` on any other project would resume past a closed gate. |
 
 ### Optional environment variables (paths)
 
@@ -56,8 +64,8 @@ CLI-agnostic by design. Defaults target Claude Code (`claude --resume -y`, Claud
 |---|---|---|
 | `SCRIPT_DIR` | `$WORK_DIR/.autorun` | Where run artifacts land (log file, last session output, etc). |
 | `LOG_FILE` | `$SCRIPT_DIR/autorun_YYYYMMDD.log` | Combined stdout/stderr log for the autorun loop. |
-| `SESSION_OUTPUT` | `$SCRIPT_DIR/.last_session_output.txt` | Captures the tail of the most recent session, used by rate-limit and user-input detection. |
-| `PROMPT_LOG` | empty (disabled) | Optional path to a prompt log file. When set, lifecycle events (session resumed, rate limit hit, paused for input) get appended here. Works alongside `prompt-log-hook.py` in `_core/hooks/`. |
+| `SESSION_OUTPUT` | `$SCRIPT_DIR/.last_session_output.txt` | Captures the tail of the most recent session, used by every output-matching check. |
+| `PROMPT_LOG` | empty (disabled) | Optional path to a prompt log file. When set, lifecycle events (session resumed, rate limit hit, paused for input, escalation, BLOCKED verdict) get appended here. Works alongside `prompt-log-hook.py` in `_core/hooks/`. |
 
 ### Optional environment variables (timing)
 
@@ -73,6 +81,8 @@ CLI-agnostic by design. Defaults target Claude Code (`claude --resume -y`, Claud
 | `1` | Session ended for an unknown reason (task complete, error, or something the heuristics didn't classify). Review the output. |
 | `2` | CLI explicitly asked for human input. The script paused. Review the session output and respond manually. |
 | `3` | Audit gate BLOCKED. The session output matched `BLOCKED_PATTERN`, so the script stopped instead of resuming past the auditor's verdict. Resolve the blockers and resume manually. |
+| `4` | Crew escalation. The session output matched `ESCALATION_PATTERN`, so the orchestrator stopped for a person. Read the reason on the escalation line, act on it, and resume manually. |
+| `5` | Backlog complete. The session output matched `COMPLETE_PATTERN`; there is nothing left to resume into. |
 | `64` | Usage error. `WORK_DIR` was not set or does not point at a directory. |
 
 ### Usage
@@ -110,17 +120,29 @@ RESET_TIME_PATTERN="[0-9]+ ?[ap]m" \
 ./autorun.sh
 ```
 
+Backlog run on a project with `crew.gates.blocker_triage: orchestrator` (a BLOCKED verdict is routed rather than final, so the escalation line is the stop signal):
+
+```sh
+WORK_DIR=/Users/you/Projects/my-migration \
+BLOCKED_STOPS=false \
+./autorun.sh
+```
+
 ### Heuristics used for control flow
 
 **Rate-limit detection:** greps the last 100 lines of session output against `RATE_LIMIT_PATTERN`. If it matches, the script extracts the reset time using `RESET_TIME_PATTERN`, computes a wait window from it (plus a 5-minute buffer), and sleeps before resuming. Defaults match Claude Code's output format (`You've hit your limit ... resets Xam|pm`).
 
 **User-input detection:** greps the last 50 lines of session output against `NEEDS_INPUT_PATTERN`. Defaults match common question phrases used by Claude Code. Rate-limit detection takes precedence; a rate-limit exit is never treated as a question.
 
-**Blocked-verdict detection:** greps the last 100 lines of session output against `BLOCKED_PATTERN` (case-sensitive) before every resume decision. On match the script exits `3` rather than piping `RESUME_MESSAGE` back in, so the loop never resumes past a gate the crew auditor closed. This check takes precedence over rate-limit and user-input handling.
+**Escalation detection:** greps the last 100 lines of session output against `ESCALATION_PATTERN` (case-sensitive) before every resume decision. On match the script exits `4`. This is the first check after Ctrl+C, so an escalation outranks every other classification, including a BLOCKED verdict in the same tail.
+
+**Blocked-verdict detection:** greps the same tail against `BLOCKED_PATTERN` (case-sensitive), unless `BLOCKED_STOPS` is `false`. On match the script exits `3` rather than piping `RESUME_MESSAGE` back in, so the loop never resumes past a gate the crew auditor closed. This check takes precedence over backlog-complete, rate-limit, and user-input handling.
+
+**Backlog-complete detection:** greps the same tail against `COMPLETE_PATTERN` (case-sensitive). On match the script exits `5` instead of resuming into a finished backlog. Takes precedence over rate-limit and user-input handling.
 
 Note: `RESET_TIME_PATTERN` must match a token that ends in `am`/`pm` (the parser extracts the hour and an `[ap]m` suffix to compute the wait window). A pattern like `[0-9]+:[0-9]+` matches, but the parse of its result fails; keep the `[ap]m` token in any override.
 
-Both heuristics are intentionally narrow to avoid false positives. False negatives will happen. Use this script only on work where you are comfortable with the agent making progress between your checks.
+These heuristics are intentionally narrow to avoid false positives. False negatives will happen. Use this script only on work where you are comfortable with the agent making progress between your checks.
 
 ### Platform notes
 

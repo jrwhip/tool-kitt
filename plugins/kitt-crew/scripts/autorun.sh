@@ -3,8 +3,9 @@
 #
 # Unattended-run loop for long AI CLI sessions. Detects rate-limit exits,
 # waits for the reset window, and resumes automatically. Stops and notifies
-# when the CLI is asking for human input. Otherwise exits with an informative
-# code for supervised review.
+# when the CLI is asking for human input, when the crew escalates to a person,
+# when the auditor blocks a gate, or when a backlog run finishes. Otherwise
+# exits with an informative code for supervised review.
 #
 # Primary use case: long-running migration crews (legacy-migration pack's
 # scout to coder to tester to auditor loop, or any other multi-hour agent
@@ -59,8 +60,35 @@
 #                       the loop never plows past a gate the auditor closed.
 #                       The default matches the crew auditor's verdict line
 #                       ("## PR Readiness Verdict: BLOCKED") without matching
-#                       UNBLOCKED.
+#                       UNBLOCKED. Skipped when BLOCKED_STOPS is false.
 #                       Default: "PR Readiness Verdict: *BLOCKED"
+#
+#   ESCALATION_PATTERN  Extended regex applied to the tail of SESSION_OUTPUT
+#                       to detect the crew orchestrator stopping for a person
+#                       ("## Crew Escalation: <REQ-ID or backlog> — <reason>").
+#                       On match the script exits 4. Checked before
+#                       BLOCKED_PATTERN.
+#                       Default: "## Crew Escalation:"
+#
+#   COMPLETE_PATTERN    Extended regex applied to the tail of SESSION_OUTPUT
+#                       to detect the end of a backlog run. On match the
+#                       script exits 5 instead of resuming into a finished
+#                       backlog.
+#                       Default: "## Crew Backlog Complete"
+#
+# ------------------------------------------------------------------------------
+# Optional environment variables (gate behavior)
+# ------------------------------------------------------------------------------
+#   BLOCKED_STOPS   Whether a BLOCKED_PATTERN match stops the loop (exit 3).
+#                   Set to "false" for projects with
+#                   crew.gates.blocker_triage: orchestrator in kitt.yml: there
+#                   a BLOCKED verdict is routed to fixing agents and the
+#                   session keeps working, so the escalation line is the stop
+#                   signal. Any value other than "false" keeps the check on.
+#                   Leaving it "true" on an orchestrator-triage project only
+#                   stops early, which is safe; setting it "false" on any
+#                   other project would resume past a closed gate.
+#                   Default: "true"
 #
 # ------------------------------------------------------------------------------
 # Optional environment variables (paths)
@@ -72,11 +100,12 @@
 #                   Default: $SCRIPT_DIR/autorun_YYYYMMDD.log
 #
 #   SESSION_OUTPUT  File that captures the tail of the most recent session,
-#                   used by rate-limit and user-input detection.
+#                   used by every output-matching check.
 #                   Default: $SCRIPT_DIR/.last_session_output.txt
 #
 #   PROMPT_LOG      Optional prompt log file to append lifecycle entries to
-#                   (session resume, rate-limit, paused-for-input, etc).
+#                   (session resume, rate-limit, paused-for-input,
+#                   escalation, etc).
 #                   When unset or empty, lifecycle logging is skipped.
 #                   Default: empty (disabled). Set to
 #                   "$WORK_DIR/PROMPT_LOG.md" to integrate with the
@@ -98,6 +127,9 @@
 #       the session output and respond manually
 #   3   Audit gate BLOCKED; session output matched BLOCKED_PATTERN, so
 #       autorun stopped instead of resuming past the auditor's verdict
+#   4   Crew escalation; session output matched ESCALATION_PATTERN, so the
+#       orchestrator stopped for a person. Read the escalation line's reason
+#   5   Backlog complete; session output matched COMPLETE_PATTERN
 #   64  Usage error (WORK_DIR missing or not a directory)
 #
 # ------------------------------------------------------------------------------
@@ -114,6 +146,11 @@
 #   WORK_DIR=/path/to/project \
 #   CLI_RESUME_CMD="some-other-cli --resume" \
 #   RATE_LIMIT_PATTERN="rate limit hit|try again in" \
+#   ./autorun.sh
+#
+# Backlog run on a project with crew.gates.blocker_triage: orchestrator:
+#   WORK_DIR=/path/to/project \
+#   BLOCKED_STOPS=false \
 #   ./autorun.sh
 #
 # ------------------------------------------------------------------------------
@@ -156,6 +193,9 @@ RATE_LIMIT_PATTERN="${RATE_LIMIT_PATTERN:-$DEFAULT_RATE_LIMIT_PATTERN}"
 RESET_TIME_PATTERN="${RESET_TIME_PATTERN:-[0-9]+[ap]m}"
 NEEDS_INPUT_PATTERN="${NEEDS_INPUT_PATTERN:-(what would you like|do you want me to|should I |how would you like|want me to proceed|shall I |please (clarify|provide|confirm|let me know)|which option|waiting for your|need your input)}"
 BLOCKED_PATTERN="${BLOCKED_PATTERN:-PR Readiness Verdict: *BLOCKED}"
+ESCALATION_PATTERN="${ESCALATION_PATTERN:-## Crew Escalation:}"
+COMPLETE_PATTERN="${COMPLETE_PATTERN:-## Crew Backlog Complete}"
+BLOCKED_STOPS="${BLOCKED_STOPS:-true}"
 
 cd "$WORK_DIR" || { echo "Failed to cd to $WORK_DIR" >&2; exit 1; }
 
@@ -174,6 +214,7 @@ log "Prompt Log:        ${PROMPT_LOG:-(disabled)}"
 log "CLI Resume Cmd:    $CLI_RESUME_CMD"
 log "Resume Message:    \"$RESUME_MESSAGE\""
 log "Fallback Wait:     ${WAIT_TIME}s"
+log "Blocked Stops:     $BLOCKED_STOPS"
 log "======================================"
 
 # Detect rate limit from the last session's output
@@ -225,13 +266,13 @@ calculate_wait_time() {
     echo $WAIT_TIME  # fallback
 }
 
-# Detect a BLOCKED audit verdict in the last session's output. Resuming past
-# a closed gate would let the loop keep working on a PR the auditor rejected.
-# Case-sensitive on purpose: the verdict token is uppercase, and a loose match
-# would trip on prose that merely mentions being blocked.
-check_blocked() {
+# Case-sensitive match of an extended regex against the last session's
+# output tail. The crew's stop lines (verdict, escalation, backlog complete)
+# are fixed-case headings, and a loose match would trip on prose that merely
+# mentions being blocked or escalating.
+output_matches() {
     local last_lines=$(tail -100 "$SESSION_OUTPUT" 2>/dev/null)
-    if echo "$last_lines" | grep -qE "$BLOCKED_PATTERN"; then
+    if echo "$last_lines" | grep -qE "$1"; then
         return 0
     fi
     return 1
@@ -310,13 +351,32 @@ while true; do
         exit 0
     fi
 
-    # BLOCKED audit verdict means stop; never resume past a closed gate
-    if check_blocked; then
+    # Crew escalation means a person is needed; it outranks a BLOCKED verdict
+    # because under orchestrator triage the escalation is the real stop signal
+    if output_matches "$ESCALATION_PATTERN"; then
+        log "ESCALATED: session output matched ESCALATION_PATTERN (\"$ESCALATION_PATTERN\")."
+        log "The crew stopped for a person. Read the escalation reason, then resume manually."
+        update_prompt_log "Crew escalation detected, autorun stopped" $SESSION_COUNT
+        notify "Crew escalated. Autorun stopped."
+        exit 4
+    fi
+
+    # BLOCKED audit verdict means stop; never resume past a closed gate.
+    # Under orchestrator triage (BLOCKED_STOPS=false) the verdict is routed,
+    # not final, so the check is skipped.
+    if [ "$BLOCKED_STOPS" != "false" ] && output_matches "$BLOCKED_PATTERN"; then
         log "BLOCKED: session output matched BLOCKED_PATTERN (\"$BLOCKED_PATTERN\")."
         log "The audit gate is closed. Resolve the blockers, then resume manually."
         update_prompt_log "BLOCKED audit verdict detected, autorun stopped" $SESSION_COUNT
         notify "Audit gate BLOCKED. Autorun stopped."
         exit 3
+    fi
+
+    # Backlog finished; nothing left to resume into
+    if output_matches "$COMPLETE_PATTERN"; then
+        log "COMPLETE: session output matched COMPLETE_PATTERN (\"$COMPLETE_PATTERN\")."
+        notify "Crew backlog complete."
+        exit 5
     fi
 
     # Rate limit means wait and loop

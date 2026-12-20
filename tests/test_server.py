@@ -28,7 +28,9 @@ def _reset_server_context():
 # ``create_app``.
 EXPECTED_TOOLS = [
     "append_learnings",
+    "approve_reqs",
     "check_mcp_servers_for_malware",
+    "check_req_approval",
     "check_routing_evals",
     "create_handoff",
     "curate_learnings",
@@ -40,11 +42,13 @@ EXPECTED_TOOLS = [
     "learnings_path",
     "learnings_search",
     "list_pack_templates",
+    "next_ready_req",
     "pin_skill",
     "propose_kitt_yml",
     "resolve_crew_models",
     "scan_skill_directory",
     "seed_learnings",
+    "set_req_status",
     "skill_usage_report",
     "validate_scout_contract",
     "write_handoff_contract_stub",

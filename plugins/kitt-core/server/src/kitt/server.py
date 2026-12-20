@@ -24,6 +24,7 @@ from .product import CONFIG_FILENAME, LOGGER_NAME, MCP_SERVER_KEY, PLUGIN_PREFIX
 from .tools import (
     crew_contracts,
     crew_models,
+    crew_reqs,
     handoff,
     kitt_yml,
     learnings,
@@ -256,6 +257,7 @@ def create_app(
     stub_writers.register(mcp)
     crew_contracts.register(mcp)
     crew_models.register(mcp)
+    crew_reqs.register(mcp)
     pack_templates.register(mcp)
 
     return mcp

@@ -16,6 +16,7 @@ import yaml
 
 from kitt import _atomic_write
 from kitt.tools import kitt_yml
+from kitt.tools._crew_gates import DEFAULT_GATES, parse_gates
 from kitt.tools._kitt_yml_kind import KittYmlInfo, classify_kitt_yml_data
 
 # ``workspace`` and ``fake_mcp`` fixtures live in tests/conftest.py.
@@ -657,11 +658,36 @@ class TestProposeKittYml:
         detection = detect_stack(str(workspace))
         proposed = propose_kitt_yml(detection, ".")
         parsed = yaml.safe_load(proposed)
-        # All four top-level sections still present and parseable.
+        # Every top-level section still present and parseable.
         assert "project" in parsed
         assert "specs" in parsed
         assert "api_contract" in parsed
+        assert "crew" in parsed
         assert "requirements" in parsed
+
+    def test_crew_gates_proposed_at_the_attended_defaults(self, workspace: Path):
+        """The proposal names both operator gates at their defaults, so
+        opting out of either is a visible edit to the committed file.
+        """
+        _write_spring_boot(workspace)
+        proposed = propose_kitt_yml(detect_stack(str(workspace)), ".")
+        crew = yaml.safe_load(proposed)["crew"]
+        errors: list[str] = []
+        assert parse_gates(crew, errors) == DEFAULT_GATES
+        assert errors == []
+        assert set(crew["gates"]) == set(DEFAULT_GATES)
+
+    def test_crew_gates_sit_between_api_contract_and_requirements(
+        self, workspace: Path
+    ):
+        _write_spring_boot(workspace)
+        proposed = propose_kitt_yml(detect_stack(str(workspace)), ".")
+        lines = proposed.splitlines()
+        order = [lines.index(key) for key in ("api_contract:", "crew:", "requirements:")]
+        assert order == sorted(order)
+        # Each gate carries a TODO comment naming the other value.
+        assert "# TODO: pre_approved" in proposed
+        assert "# TODO: orchestrator" in proposed
 
     def test_legacy_migration_block_omitted_by_default(self, workspace: Path):
         _write_angular_nx_app(workspace)
@@ -1441,6 +1467,8 @@ class TestProposeWorkspaceYml:
         assert info.workspace.slug == "ws"
         roles = {m.path: m.role for m in info.workspace.members}
         assert roles == {"backend": "backend", "frontend": "frontend"}
+        # Gates are per project; the workspace file proposes none.
+        assert "crew" not in yaml.safe_load(proposed)
 
     def test_bare_repo_named_like_a_test_suite_gets_the_tests_role(self, workspace: Path):
         e2e = workspace / "e2e"

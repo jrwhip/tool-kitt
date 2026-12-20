@@ -52,10 +52,11 @@ api_contract:
   # not applicable):
   #   kind: none
 
-# Optional. Which model each crew role runs on, and how that moves with the
-# requirement's complexity. Every role names its own model; `inherit` is refused.
-# Complexity comes from the operator, then the REQ's `complexity:` frontmatter,
-# then the scout contract's file count, then defaults to medium.
+# Optional. Which model each crew role runs on, how that moves with the
+# requirement's complexity, and which operator gates a run holds. Every role
+# names its own model; `inherit` is refused. Complexity comes from the operator,
+# then the REQ's `complexity:` frontmatter, then the scout contract's file
+# count, then defaults to medium.
 crew:
   models:
     scout: haiku        # discovery is structured read/grep work
@@ -68,6 +69,13 @@ crew:
     roles: [coder, auditor]   # high: these move up one tier; low: down one tier
     high_at_files: 6          # scout contract names >= 6 files -> high
     low_at_files: null        # set to 1 to drop a one-file REQ one tier
+  # Set here, never in session. Defaults keep both gates attended; an unknown
+  # value stops the run.
+  gates:
+    req_review: per_run        # per_run: approve each REQ as its run starts
+                               # pre_approved: run REQs whose approved: stamp is current
+    blocker_triage: operator   # operator: a BLOCKED audit waits for you to assign blockers
+                               # orchestrator: route each BLOCKER by its owner: tag
 
 # Optional. Semantic-search (CRAG) configuration for learnings_search.
 # Omit the whole section to accept the default (provider: local).

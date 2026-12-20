@@ -29,6 +29,9 @@ Configuration (``kitt.yml``, section ``crew``)::
         roles: [coder, auditor]   # roles that move with complexity
         high_at_files: 6          # scout contract names >= this many files -> high
         low_at_files: null        # scout contract names <= this many files -> low; null disables
+      gates:
+        req_review: per_run       # per_run | pre_approved
+        blocker_triage: operator  # operator | orchestrator
 
 Complexity has three levels, ``low``, ``medium`` and ``high``, and is
 read from the first of these that answers:
@@ -46,6 +49,10 @@ never move. A model value that is not on the ladder (a pinned model
 id, for example) is passed through unchanged and excluded from
 escalation with a warning.
 
+The same call returns the operator gate settings from ``crew.gates``
+(parsed by :mod:`kitt.tools._crew_gates`), so the orchestrator reads
+the whole ``crew`` section from one result.
+
 A malformed ``crew`` section is an error, not a silent fallback: the
 orchestrator stops and shows the operator the reason, the same posture
 the scout-contract validator takes.
@@ -59,6 +66,7 @@ from typing import TYPE_CHECKING, Any
 
 import yaml
 
+from ._crew_gates import parse_gates
 from .crew_contracts import _files_touched_entries, _split_frontmatter
 
 if TYPE_CHECKING:
@@ -262,6 +270,9 @@ def resolve_crew_models(
 ) -> str:
     """Decide which model each crew role runs on for one requirement.
 
+    Also returns the project's operator gate settings, which the
+    orchestrator reads from this result.
+
     Args:
         kitt_yml_path: Absolute path of the project's ``kitt.yml`` (the
             home member's file in workspace mode).
@@ -287,14 +298,17 @@ def resolve_crew_models(
               "defaults": {...},
               "escalation": {"roles": [...], "high_at_files": int | null,
                              "low_at_files": int | null},
+              "gates": {"req_review": "per_run" | "pre_approved",
+                        "blocker_triage": "operator" | "orchestrator"},
               "adjusted_roles": [...],
               "errors": [...],
               "warnings": [...]
             }
 
         ``ok`` is False only when ``errors`` is non-empty, and then
-        ``models`` still holds the best answer available so the operator
-        can see what would have run. The orchestrator stops on errors.
+        ``models`` and ``gates`` still hold the best answer available so
+        the operator can see what would have run; a bad gate value
+        leaves that gate at its default. The orchestrator stops on errors.
         Read-only; nothing is written.
     """
     errors: list[str] = []
@@ -311,6 +325,7 @@ def resolve_crew_models(
         errors.extend(section_errors)
     defaults = _parse_models(section, errors, warnings)
     escalation = _parse_escalation(section, errors)
+    gates = parse_gates(section, errors)
 
     level: str | None = None
     source = SOURCE_DEFAULT
@@ -360,6 +375,7 @@ def resolve_crew_models(
             "models": models,
             "defaults": defaults,
             "escalation": escalation,
+            "gates": gates,
             "adjusted_roles": adjusted,
             "errors": errors,
             "warnings": warnings,
