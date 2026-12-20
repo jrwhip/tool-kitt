@@ -48,16 +48,17 @@ def _kitt_home_never_points_at_the_real_home(
 ) -> None:
     """Make it impossible for a test to read or write the real ``~/.kitt``.
 
-    Everything KITT keeps globally -- learnings, the workspace registry,
-    the skill-usage sidecar -- is
+    Everything KITT keeps globally -- learnings, the workspace registry --
+    is
     addressed through :func:`catalog.get_global_home`, which falls back to
     ``$HOME/.kitt`` when ``KITT_HOME`` is unset. A test that forgets the
     ``workspace`` / ``isolated_env`` fixture therefore does not fail: it
     silently mutates the operator's real state. That is not hypothetical
     either -- ``test_multi_workspace_tools`` used a bare ``tmp_path`` and
     accumulated dozens of ``kitt-local`` invocations in the developer's
-    ``~/.kitt/skill-usage.json`` before anyone noticed, because
-    ``run_skill`` records telemetry as a side effect.
+    ``~/.kitt/skill-usage.json`` (a sidecar KITT has since retired)
+    before anyone noticed, because ``run_skill`` recorded telemetry as a
+    side effect.
 
     Two layers, because either one alone leaves a hole:
 

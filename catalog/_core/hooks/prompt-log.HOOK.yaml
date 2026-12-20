@@ -1,8 +1,15 @@
 # Append each turn's prompt + one-line action summary to PROMPT_LOG.md.
 #
-# Claude-only: the handler reads Claude Code's transcript JSONL shape and
-# resolves ~/.claude/projects/<encoded-cwd>/. Neither has a verified
-# Copilot equivalent, so no copilot target is declared.
+# One handler, two harnesses (payload shape detected at run time by
+# kitt_hook_harness.py):
+#
+# - Claude Code: Stop; reads the session JSONL transcript.
+# - Copilot CLI: agentStop; reads the file at the documented
+#   transcriptPath. GitHub does not document that file's format, so the
+#   handler reads the events.jsonl shape third-party parsers agree on
+#   (user.message / assistant.message events with data.content) and is a
+#   silent no-op on anything it does not recognize. See
+#   docs/copilot-hooks.md.
 name: prompt-log
 description: Append every prompt and response summary to PROMPT_LOG.md (Stop).
 handler: prompt-log-hook.py
@@ -10,3 +17,5 @@ targets:
   claude:
     event: Stop
     matcher: ""
+  copilot:
+    event: agentStop

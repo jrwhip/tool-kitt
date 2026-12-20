@@ -1,0 +1,7 @@
+{
+  "sessionId": "cop98765-0000-0000-0000-000000000000",
+  "timestamp": 1765190400000,
+  "cwd": "/tmp/project",
+  "toolName": "view",
+  "toolArgs": "{\"path\":\"README.md\"}"
+}

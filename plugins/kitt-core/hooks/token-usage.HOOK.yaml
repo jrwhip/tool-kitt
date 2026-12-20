@@ -1,16 +1,23 @@
-# Attribute per-tool token usage for a Claude Code session into a durable
-# sidecar, so cost is measurable instead of estimated after the fact.
+# Attribute per-tool token usage for a session into a durable sidecar,
+# so cost is measurable instead of estimated after the fact.
 #
-# Claude-only on purpose, same rule as skill-usage: the handler parses
-# Claude Code's transcript JSONL shape (per-turn `usage` objects joined
-# to `tool_use`/`tool_result` blocks). A counter that silently records
-# zero on another CLI is worse than a documented gap. The companion
-# reader `token-usage-report.py` renders the sidecar; it is not a hook.
+# - Claude Code: Stop. The handler parses Claude Code's transcript JSONL
+#   (per-turn `usage` objects joined to `tool_use`/`tool_result` blocks):
+#   exact session totals plus per-tool attribution.
+# - Copilot CLI: postToolUse, PARTIAL by necessity. Copilot's documented
+#   hook payloads carry no token counts and its transcript format is
+#   undocumented, so the handler records only what postToolUse documents:
+#   per-tool calls and result size (result_tokens_est = chars / 4).
+#   Session totals are recorded as null (unknown), never as zero, and the
+#   report says how many sessions lack them. See docs/copilot-hooks.md.
+#
+# The companion reader `token-usage-report.py` renders the sidecar; it is
+# not a hook.
 name: token-usage
 description: >-
   Record per-tool token attribution for the session into
-  ~/.kitt/token-usage.json on every Stop (names, counts, and token
-  figures only; no prompt text, inputs, or file paths).
+  ~/.kitt/token-usage.json (names, counts, and token figures only; no
+  prompt text, inputs, or file paths).
 handler: token-usage-hook.py
 targets:
   claude:
@@ -19,3 +26,5 @@ targets:
     # schema still expects the key, and omitting it leaves re-registration
     # unable to normalize an entry that has one.
     matcher: ""
+  copilot:
+    event: postToolUse

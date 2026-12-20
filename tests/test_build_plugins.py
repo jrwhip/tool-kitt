@@ -40,6 +40,7 @@ from kitt.build_plugins import (
     SERVER_DEPENDENCIES,
     SERVER_ENTRY_POINT,
     SERVER_LOCK_NAME,
+    SERVER_REQUIRES_PYTHON,
     SOURCE_TOOL_PREFIX,
     BuildPluginsError,
     BuildResult,
@@ -58,22 +59,30 @@ from kitt.build_plugins import (
     server_plugin_name,
     to_semver,
 )
+from kitt.roles import load_registry
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 CATALOG_ROOT = REPO_ROOT / "catalog"
+REGISTRY = load_registry(CATALOG_ROOT)
 
 
 def _expected_bytes(source: Path) -> bytes:
     """What ``source`` must look like once emitted.
 
-    Everything is copied verbatim except markdown, which carries the
-    declared MCP tool-name rewrite. Encoding the expectation once, here,
+    Everything is copied verbatim except markdown, which carries the two
+    declared transformations: role tokens resolved for Claude Code, then
+    the MCP tool-name rewrite. Encoding the expectation once, here,
     keeps the drift tests honest without letting them ignore content.
     """
     if source.suffix.lower() not in REWRITTEN_SUFFIXES:
         return source.read_bytes()
-    text = rewrite_tool_names(source.read_text(encoding="utf-8"))
+    text = REGISTRY.resolve_text(source.read_text(encoding="utf-8"), "claude")
+    text = rewrite_tool_names(text)
     return text.encode("utf-8")
+
+
+def _copilot_resolve(text: str) -> str:
+    return REGISTRY.resolve_text(text, "copilot")
 
 
 @pytest.fixture(scope="module")
@@ -235,13 +244,13 @@ class TestMarketplaceManifest:
         assert sorted(listed) == on_disk
         assert listed == [plan.name for plan in built.plugins]
 
-    def test_the_expected_seven_plugins_are_emitted(self, built: BuildResult):
+    def test_the_expected_five_plugins_are_emitted(self, built: BuildResult):
+        # kitt-auditors and kitt-meta were retired on 2026-12-08 (see
+        # catalog/artifacts.yaml); their packs left the catalog.
         assert [plan.name for plan in built.plugins] == [
             "kitt-core",
             "kitt-angular",
-            "kitt-auditors",
             "kitt-crew",
-            "kitt-meta",
             "kitt-python",
             "kitt-turbo-jam",
         ]
@@ -312,6 +321,10 @@ class TestCatalogDrift:
                         continue
                     if "__pycache__" in rel.parts:
                         continue
+                    if not REGISTRY.file_ships(pack_dir.name, rel.as_posix(), "claude"):
+                        # The ledger keeps it out of the Claude tree (for
+                        # example the Copilot-only code-simplifier agent).
+                        continue
                     pairs.append((source, plugin_dir / rel))
         return pairs
 
@@ -319,7 +332,7 @@ class TestCatalogDrift:
         self, out_dir: Path
     ):
         pairs = self._expected_pairs(out_dir)
-        assert len(pairs) > 200, "catalog scan found suspiciously little"
+        assert len(pairs) > 80, "catalog scan found suspiciously little"
         missing = [str(dest) for _src, dest in pairs if not dest.is_file()]
         assert not missing, f"not emitted: {missing[:5]}"
         differing = [
@@ -352,6 +365,7 @@ class TestCatalogDrift:
             out_dir / MARKER_NAME,
             out_dir / ".claude-plugin" / "marketplace.json",
             out_dir / "kitt-core" / ".mcp.json",
+            out_dir / "kitt-core" / "data" / "roles.resolved.json",
         }
         for plugin_dir in _plugin_dirs(out_dir):
             generated.add(plugin_dir / ".claude-plugin" / "plugin.json")
@@ -380,14 +394,22 @@ class TestCatalogDrift:
         assert (CATALOG_ROOT / "crew" / "README.md").is_file()
         assert not (out_dir / "kitt-crew" / "README.md").exists()
 
-    def test_core_context_docs_are_not_shipped(self, out_dir: Path):
-        """`get_shared_context` retired in P1; nothing reads these now."""
-        assert (CATALOG_ROOT / "_core" / "context").is_dir()
+    def test_core_context_docs_are_gone(self, out_dir: Path):
+        """`get_shared_context` retired in P1 and the unshipped docs it
+        served were deleted on 2026-12-08; nothing may bring them back."""
+        assert not (CATALOG_ROOT / "_core" / "context").exists()
         assert not (out_dir / "kitt-core" / "context").exists()
+
+    def test_copilot_only_artifacts_stay_out_of_the_claude_tree(self, out_dir: Path):
+        """The vendored code-simplifier and its license ship to Copilot
+        only; Claude Code has the built-in /simplify."""
+        assert (CATALOG_ROOT / "_core" / "agents" / "code-simplifier.md").is_file()
+        assert not (out_dir / "kitt-core" / "agents").exists()
+        assert not (out_dir / "kitt-core" / "data" / "third-party").exists()
 
     def test_skills_keep_their_kebab_case_directory_names(self, out_dir: Path):
         names = sorted(p.name for p in (out_dir / "kitt-core" / "skills").iterdir())
-        assert "kitt-create-agent-skills" in names
+        assert "kitt-cross-harness-authoring" in names
         assert all(
             re.fullmatch(r"[a-z0-9]+(-[a-z0-9]+)*", name) for name in names
         ), names
@@ -669,6 +691,26 @@ class TestServerBundle:
         )
         assert list(SERVER_DEPENDENCIES) == declared
 
+    def test_pyproject_caps_python_at_the_declared_range(self, out_dir: Path):
+        """Without an upper bound, uv builds the venv on whatever Python is
+        the machine's default, and a CPython newer than the lock's wheels
+        fails the first launch outright."""
+        text = (out_dir / "kitt-core" / "server" / "pyproject.toml").read_text(
+            encoding="utf-8"
+        )
+        assert f'requires-python = "{SERVER_REQUIRES_PYTHON}"' in text
+        assert re.search(r"<\s*3\.\d+", SERVER_REQUIRES_PYTHON), (
+            "SERVER_REQUIRES_PYTHON must carry an upper bound"
+        )
+
+    def test_source_project_declares_the_same_python_range(self):
+        """The ``embeddings`` extra pulls in the same wheels-only
+        onnxruntime, so the source project is bound by the same range."""
+        text = (REPO_ROOT / "pyproject.toml").read_text(encoding="utf-8")
+        declared = re.search(r'^requires-python = "([^"]+)"', text, re.M)
+        assert declared, "could not find requires-python in pyproject.toml"
+        assert declared.group(1) == SERVER_REQUIRES_PYTHON
+
     def test_runtime_resources_are_bundled(self, out_dir: Path):
         resources = out_dir / "kitt-core" / "server" / "resources"
         assert (resources / "catalog.yaml").is_file()
@@ -892,6 +934,136 @@ class TestCommittedTreeIsCurrent:
         assert result.returncode == 0, result.stderr
 
 
+    def test_committed_lock_has_wheels_for_every_python_in_range(self):
+        """The declared range and dependency markers must not outrun the lock.
+
+        A locked package that ships no sdist can only install from a
+        wheel. For every CPython minor inside ``SERVER_REQUIRES_PYTHON``
+        and every platform below, walk the lock's dependency graph from
+        the server (following markers, versions, and extras exactly as
+        uv would) and require a compatible wheel for each wheels-only
+        package reached. onnxruntime sets the limits today: it dropped
+        macOS Intel and macOS 13 wheels at 1.24 and has no cp315 wheel,
+        which is what ``SERVER_DEPENDENCIES``' markers and the upper
+        Python bound route around.
+        """
+        tomllib = pytest.importorskip("tomllib")
+        from packaging.markers import Marker
+        from packaging.specifiers import SpecifierSet
+
+        lock_path = (
+            REPO_ROOT / "plugins" / server_plugin_name() / "server" / SERVER_LOCK_NAME
+        )
+        if not lock_path.is_file():
+            pytest.skip("this checkout does not host a committed plugins/ tree")
+        lock = tomllib.loads(lock_path.read_text(encoding="utf-8"))
+
+        spec = SpecifierSet(SERVER_REQUIRES_PYTHON)
+        minors = [m for m in range(30) if f"3.{m}.0" in spec]
+        assert minors, f"no CPython 3.x minor satisfies {SERVER_REQUIRES_PYTHON}"
+
+        def manylinux_ok(tag: str, arch: str) -> bool:
+            legacy = {"manylinux1", "manylinux2010", "manylinux2014"}
+            if tag in {f"{name}_{arch}" for name in legacy}:
+                return True
+            m = re.fullmatch(rf"manylinux_(\d+)_(\d+)_{arch}", tag)
+            return bool(m) and (int(m[1]), int(m[2])) <= (2, 28)
+
+        def macos_ok(tag: str, arch: str, major: int) -> bool:
+            m = re.fullmatch(r"macosx_(\d+)_(\d+)_(\w+)", tag)
+            return bool(m) and int(m[1]) <= major and m[3] in {arch, "universal2"}
+
+        # name, marker environment, platform-tag check
+        platforms = [
+            ("linux x86_64", ("linux", "x86_64", "Linux", "6.8.0"),
+             lambda t: manylinux_ok(t, "x86_64")),
+            ("linux aarch64", ("linux", "aarch64", "Linux", "6.8.0"),
+             lambda t: manylinux_ok(t, "aarch64")),
+            ("windows amd64", ("win32", "AMD64", "Windows", "10"),
+             lambda t: t == "win_amd64"),
+            ("windows arm64", ("win32", "ARM64", "Windows", "10"),
+             lambda t: t == "win_arm64"),
+            ("macOS 13 arm64", ("darwin", "arm64", "Darwin", "22.6.0"),
+             lambda t: macos_ok(t, "arm64", 13)),
+            ("macOS 14 arm64", ("darwin", "arm64", "Darwin", "23.6.0"),
+             lambda t: macos_ok(t, "arm64", 14)),
+            ("macOS 13 x86_64", ("darwin", "x86_64", "Darwin", "22.6.0"),
+             lambda t: macos_ok(t, "x86_64", 13)),
+        ]
+
+        def installs(wheel_url: str, minor: int, platform_ok) -> bool:
+            python_tag, abi_tag, plat_tag = (
+                wheel_url.rsplit("/", 1)[1][:-4].split("-")[-3:]
+            )
+            if plat_tag != "any" and not any(
+                platform_ok(t) for t in plat_tag.split(".")
+            ):
+                return False
+            for tag in python_tag.split("."):
+                if tag in {"py3", f"cp3{minor}"} and abi_tag in {"none", "abi3", f"cp3{minor}"}:
+                    return True
+                if abi_tag == "abi3" and re.fullmatch(r"cp3\d+", tag) and int(tag[3:]) <= minor:
+                    return True
+            return False
+
+        by_name: dict[str, list[dict]] = {}
+        for pkg in lock["package"]:
+            by_name.setdefault(pkg["name"], []).append(pkg)
+        roots = [
+            p for p in lock["package"]
+            if "editable" in p["source"] or "virtual" in p["source"]
+        ]
+        assert len(roots) == 1, "expected the server as the lock's one local package"
+        assert any(
+            pkg["name"] == "onnxruntime" and "sdist" not in pkg for pkg in lock["package"]
+        )
+
+        missing = []
+        for minor in minors:
+            for name, (sys_platform, machine, system, release), platform_ok in platforms:
+                env = {
+                    "python_version": f"3.{minor}",
+                    "python_full_version": f"3.{minor}.0",
+                    "sys_platform": sys_platform,
+                    "platform_machine": machine,
+                    "platform_system": system,
+                    "platform_release": release,
+                    "os_name": "nt" if sys_platform == "win32" else "posix",
+                    "implementation_name": "cpython",
+                    "platform_python_implementation": "CPython",
+                }
+                seen: set[tuple[str, str]] = set()
+                queue = [(roots[0], ())]
+                while queue:
+                    pkg, extras = queue.pop()
+                    key = (pkg["name"], pkg["version"])
+                    edges = list(pkg.get("dependencies", []))
+                    for extra in extras:
+                        edges += pkg.get("optional-dependencies", {}).get(extra, [])
+                    if key in seen and not extras:
+                        continue
+                    seen.add(key)
+                    if (
+                        "registry" in pkg["source"]
+                        and "sdist" not in pkg
+                        and not any(installs(w["url"], minor, platform_ok) for w in pkg["wheels"])
+                    ):
+                        missing.append(f"{pkg['name']} {pkg['version']} on 3.{minor} {name}")
+                    for dep in edges:
+                        if "marker" in dep and not Marker(dep["marker"]).evaluate(env):
+                            continue
+                        candidates = [
+                            p for p in by_name[dep["name"]]
+                            if "version" not in dep or p["version"] == dep["version"]
+                        ]
+                        assert len(candidates) == 1, f"ambiguous lock edge {dep}"
+                        queue.append((candidates[0], tuple(dep.get("extra", ()))))
+        assert not missing, (
+            f"{SERVER_REQUIRES_PYTHON} and the dependency markers cover "
+            f"environments the lock cannot install: {missing}"
+        )
+
+
 # ---------------------------------------------------------------------------
 # The GitHub Copilot CLI tree
 # ---------------------------------------------------------------------------
@@ -958,7 +1130,12 @@ class TestCopilotTree:
             )
             assert dest.read_text(encoding="utf-8") == expected, dest
             emitted += 1
-        assert emitted >= 18
+        # 6 crew + 6 stack agents + the vendored code-simplifier.
+        assert emitted >= 13
+        assert (copilot_dir / "kitt-core" / "agents" / "code-simplifier.agent.md").is_file()
+        assert (
+            copilot_dir / "kitt-core" / "data" / "third-party" / "code-simplifier" / "LICENSE"
+        ).is_file()
 
     def test_commands_ship_as_converter_generated_skills(self, copilot_dir: Path):
         from kitt.build_plugins import copilot_rewrite_tool_names
@@ -976,10 +1153,35 @@ class TestCopilotTree:
             )
             assert dest.read_text(encoding="utf-8") == expected, dest
             emitted += 1
-        assert emitted >= 15
-        assert skipped >= 5, "the kitt-configure-* commands are Claude-only"
+        # Every live command is a hook configurator since the generic
+        # commands and the Skill-tool aliases were retired on 2026-12-08,
+        # and every hook configurator ships to Copilot CLI as a skill.
+        convertible = [
+            s.stem
+            for _p, s in _catalog_components("commands")
+            if is_convertible(s.stem, "command", cli="copilot")
+        ]
+        assert emitted == len(convertible)
+        assert emitted >= 4, "the kitt-configure-* commands ship to Copilot"
 
-    def test_catalog_skills_carry_only_the_tool_rename(self, copilot_dir: Path):
+    def test_hook_configure_skills_carry_only_copilot_instructions(
+        self, copilot_dir: Path
+    ):
+        """The Claude block is dropped, the Copilot block kept, and no
+        Claude registration instruction leaks into a Copilot skill."""
+        skills = sorted(copilot_dir.glob("kitt-core/skills/kitt-configure-*/SKILL.md"))
+        assert len(skills) == 4, skills
+        for path in skills:
+            text = path.read_text(encoding="utf-8")
+            assert "--harness copilot" in text, path
+            assert "${CLAUDE_PLUGIN_ROOT}" not in text, path
+            assert "--cli claude" not in text, path
+            assert "{{" not in text, path
+            assert "disable-model-invocation: true" in text, path
+
+    def test_catalog_skills_carry_only_the_tool_rename_and_role_resolution(
+        self, copilot_dir: Path
+    ):
         from kitt.build_plugins import copilot_rewrite_tool_names
 
         checked = 0
@@ -994,16 +1196,28 @@ class TestCopilotTree:
                     dest = copilot_dir / plugin_name_for_pack(pack_dir.name) / rel
                     if source.suffix.lower() == ".md":
                         expected = copilot_rewrite_tool_names(
-                            source.read_text(encoding="utf-8")
+                            _copilot_resolve(source.read_text(encoding="utf-8"))
                         ).encode("utf-8")
                     else:
                         expected = source.read_bytes()
                     assert dest.read_bytes() == expected, dest
                     checked += 1
-        assert checked > 150
+        assert checked > 60
 
-    def test_claude_hook_source_is_not_shipped(self, copilot_dir: Path):
-        assert not list(copilot_dir.glob("*/hooks"))
+    def test_hook_source_ships_to_copilot_and_is_inert(self, copilot_dir: Path):
+        """kitt-core carries every hook (manifest, handler, harness adapter),
+        and no ``hooks.json``: Copilot auto-loads a plugin's ``hooks.json``
+        / ``hooks/hooks.json``, and kitt hooks must be registered per
+        project by the configure skills, never globally by install."""
+        hooks = copilot_dir / "kitt-core" / "hooks"
+        names = {p.name for p in hooks.iterdir()}
+        for hook in ("capture-skill-trigger", "git-branch-guard", "prompt-log", "token-usage"):
+            assert f"{hook}.HOOK.yaml" in names, hook
+        assert "kitt_hook_harness.py" in names
+        assert "git-branch-guard.sh" in names
+        assert not (copilot_dir / "kitt-core" / "hooks.json").exists()
+        assert "hooks.json" not in names
+        assert [p.parent.name for p in copilot_dir.glob("*/hooks")] == ["kitt-core"]
 
     def test_no_claude_form_tool_name_survives(self, copilot_dir: Path):
         offenders = []

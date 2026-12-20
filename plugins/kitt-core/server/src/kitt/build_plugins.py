@@ -11,10 +11,11 @@ Distribution posture (decided 2026-08-21): marketplace only. There is
 no ``kitt install`` of any kind and no PyPI dependency at install time.
 ``/plugin install kitt-core@kitt-marketplace`` copies the plugin into
 the plugin cache; the first MCP launch runs
-``uv run --project <plugin>/server kitt-serve``, and uv resolves the
-two runtime dependencies from PyPI at that point. The only prerequisite
-on the user's machine is uv, which is a static binary that provisions
-its own Python.
+``uv run --project <plugin>/server kitt-serve``, and uv installs the
+locked runtime dependencies from PyPI at that point. The only
+prerequisite on the user's machine is uv, which is a static binary
+that picks, or downloads, a Python inside the bundle's declared range
+(:data:`SERVER_REQUIRES_PYTHON`).
 
 Generation is deterministic and total:
 
@@ -37,9 +38,6 @@ What is deliberately NOT emitted:
   catalog, and are useless to an installed plugin.
 * Pack-root ``README.md`` files. They document the retired
   ``kitt add <pack>`` install path and would ship stale instructions.
-* ``catalog/_core/context/``. The ``get_shared_context`` shim that
-  served those documents retired with the rest of the cross-CLI shim
-  layer in P1; nothing in a plugin-native world reads them.
 * Tests, evals, and lint/type config. The bundle is the runtime
   projection of the package, not a copy of the repo. The ``embeddings``
   extra's deps DO ship (decided in Phase 1): CRAG's semantic half is
@@ -49,8 +47,14 @@ What is deliberately NOT emitted:
   the sticky-fail path means an offline operator loses only the
   semantic half — the deterministic prefilter keeps working.
 
-One thing IS rewritten on the way out: MCP tool names. See
-:data:`SOURCE_TOOL_PREFIX` and :func:`rewrite_tool_names`.
+Two things ARE rewritten on the way out, in markdown only: MCP tool
+names (see :data:`SOURCE_TOOL_PREFIX` and :func:`rewrite_tool_names`)
+and role tokens, ``{{role:<id>[|form]}}``, resolved per harness from
+``catalog/roles.yaml`` (see :mod:`kitt.roles`). The artifact ledger,
+``catalog/artifacts.yaml``, scopes emission: an artifact reaches a
+harness's tree only when its ``ships`` list names that harness. Each
+tree's core plugin also carries ``data/roles.resolved.json``, the
+resolved registry for non-markdown consumers (hooks).
 
 Given ``copilot_out``, the same run also emits a GitHub Copilot CLI
 plugin tree from the same plans (see :mod:`kitt.copilot_plugins`), with
@@ -85,6 +89,7 @@ from .product import (  # re-exported for callers and tests
     PLUGIN_PREFIX,
     SERVER_ENTRY_POINT,
 )
+from .roles import RESOLVED_FILE, RoleRegistry, load_registry, roles_in
 from .tools._routing_eval import find_duplicate_descriptions, scan_catalog_skills
 
 """Marker file at the marketplace root. Its presence is the ONLY thing
@@ -106,6 +111,9 @@ CORE_PACK = "_core"
 
 BOOTSTRAP_SCRIPT_REL = "scripts/bootstrap-serve.sh"
 
+RESOLVED_DATA_REL = f"data/{RESOLVED_FILE}"
+"""Where each tree's core plugin carries the resolved role registry."""
+
 SERVER_LOCK_NAME = "uv.lock"
 """Lock file shipped beside the bundled server's ``pyproject.toml``.
 
@@ -117,6 +125,8 @@ re-locks minimally instead of re-resolving from scratch."""
 
 PLUGIN_NAME_OVERRIDES: dict[str, str] = {
     "_core": f"{PLUGIN_PREFIX}core",
+    # Retired 2026-12-08; kept so the ledger entries of its retired
+    # artifacts still name the plugin they shipped in.
     "meta-authoring": f"{PLUGIN_PREFIX}meta",
 }
 """Pack directory name -> plugin name, where the default rule does not
@@ -212,10 +222,35 @@ justify."""
 # Constants: the server bundle
 # ---------------------------------------------------------------------------
 
+# Where onnxruntime (fastembed's engine, wheels only) publishes a wheel
+# for the locked version. Everywhere else fastembed is left out and
+# learnings_search degrades to the deterministic prefilter instead of
+# the first launch failing to build the venv. The gaps: macOS Intel and
+# macOS 13 (Darwin 22) on CPython 3.14, where onnxruntime 1.24+ ships
+# macOS 14 arm64 wheels only, and Windows ARM64 on CPython 3.10, where
+# the last cp310 release (1.23.x) has no win_arm64 wheel. PEP 508 has
+# no ``not``, so the marker lists the supported cases.
+_FASTEMBED_MARKER = (
+    "(sys_platform != 'darwin' and sys_platform != 'win32')"
+    " or (sys_platform == 'darwin' and python_full_version < '3.14')"
+    " or (sys_platform == 'darwin' and platform_machine == 'arm64'"
+    " and platform_release >= '23')"
+    " or (sys_platform == 'win32' and platform_machine != 'ARM64')"
+    " or (sys_platform == 'win32' and python_full_version >= '3.11')"
+)
+
 SERVER_DEPENDENCIES: tuple[str, ...] = (
     "mcp[cli]>=1.0.0,<2",
     "pyyaml>=6.0",
-    "fastembed>=0.7",
+    f"fastembed>=0.7; {_FASTEMBED_MARKER}",
+    # onnxruntime 1.24 dropped macOS Intel and macOS 13 wheels, so macOS
+    # stays on 1.23.x wherever 1.23.x has a wheel (CPython <= 3.13).
+    "onnxruntime<1.24; sys_platform == 'darwin' and python_full_version < '3.14'",
+    # The complement, stated so uv forks the resolution per platform
+    # instead of settling every platform on the macOS pin.
+    "onnxruntime>=1.24.2; (sys_platform != 'darwin' and python_full_version >= '3.11')"
+    " or (sys_platform == 'darwin' and python_full_version >= '3.14'"
+    " and platform_machine == 'arm64' and platform_release >= '23')",
     "numpy>=1.24",
 )
 """Runtime dependencies, kept in lockstep with ``pyproject.toml`` by
@@ -229,15 +264,32 @@ degrade to the deterministic prefilter instead of crashing. The
 ``bedrock`` extra does NOT ship: boto3 is opt-in for operators who
 select that provider."""
 
+SERVER_REQUIRES_PYTHON = ">=3.10,<3.15"
+"""The bundled server's ``requires-python``, mirrored by the source
+``pyproject.toml`` (a test holds the two equal).
+
+Tied to the binary wheels in the locked dependency set, chiefly
+onnxruntime (pulled in by fastembed), which publishes no sdist: the
+lock covers cp310 (onnxruntime 1.23.2) through cp314 (1.31.1) and
+nothing newer. The upper bound is what lets ``uv run`` skip a newer
+default interpreter and pick, or download, one the lock can install.
+Raise it once onnxruntime ships wheels for the next CPython and a
+rebuild has re-locked onto them; ``tests/test_build_plugins.py``
+fails if the range runs ahead of the committed lock."""
+
 BUNDLED_RESOURCES: tuple[tuple[str, ...], ...] = (
     ("crew", "templates"),
     ("crew", "data", "learnings-seed"),
+    ("angular", "review-rules"),
+    ("python", "review-rules"),
+    ("turbo-jam", "review-rules"),
 )
 """Catalog subtrees the surviving MCP tools read at run time, copied
 into ``<plugin>/server/resources/`` under the same relative layout the
 wheel build uses (``hatch_build.py``). ``get_pack_template`` /
 ``list_pack_templates`` / ``write_spec_stubs`` read the first;
-``seed_learnings`` reads the second. ``catalog.yaml`` rides along
+``seed_learnings`` reads the second; ``write_review_rules`` reads the
+stack packs' ``review-rules/``. ``catalog.yaml`` rides along
 separately (``get_help`` loads it)."""
 
 
@@ -545,8 +597,18 @@ def _dump_json(data: dict[str, Any]) -> str:
     return json.dumps(data, indent=2, ensure_ascii=False) + "\n"
 
 
-def render_plugin_manifest(plan: PluginPlan, version: str) -> str:
-    """Render one ``.claude-plugin/plugin.json``."""
+def render_plugin_manifest(
+    plan: PluginPlan, version: str, kitt_metadata: dict[str, Any] | None = None
+) -> str:
+    """Render one ``.claude-plugin/plugin.json``.
+
+    ``kitt_metadata`` lands under ``metadata.kitt``: the roles this
+    plugin provides and consumes (see :func:`plugin_role_metadata`).
+    Claude Code does not read ``metadata``; it is a sanctioned free-form
+    slot, and kitt-doctor is its reader. Soft dependencies only:
+    ``dependencies`` is never emitted, because a missing dependency
+    disables the dependent plugin and would take the MCP server down.
+    """
     manifest: dict[str, Any] = {
         "name": plan.name,
         "description": plan.description,
@@ -556,7 +618,51 @@ def render_plugin_manifest(plan: PluginPlan, version: str) -> str:
     }
     if plan.keywords:
         manifest["keywords"] = plan.keywords
+    if kitt_metadata is not None:
+        manifest["metadata"] = {"kitt": kitt_metadata}
     return _dump_json(manifest)
+
+
+def plugin_role_metadata(
+    plan: PluginPlan, registry: RoleRegistry, harness: str = "claude"
+) -> dict[str, Any]:
+    """``metadata.kitt`` for one plugin: ``provides``, ``consumes`` and,
+    when a consumed role's chain names a non-kitt plugin, ``recommends``."""
+    consumed: set[str] = set()
+    for emitted in plan.files:
+        if emitted.source.suffix.lower() in REWRITTEN_SUFFIXES:
+            consumed |= roles_in(emitted.source.read_text(encoding="utf-8"))
+    provides = registry.provides(plan.pack, harness)
+    consumes = sorted(consumed)
+    meta: dict[str, Any] = {"provides": provides, "consumes": consumes}
+    recommends = registry.recommends(consumes, harness)
+    if recommends:
+        meta["recommends"] = recommends
+    return meta
+
+
+def scope_plan(plan: PluginPlan, registry: RoleRegistry, harness: str) -> PluginPlan:
+    """``plan`` minus every artifact the ledger does not ship to ``harness``."""
+    prefix = f"{plan.name}/"
+    files = [
+        f
+        for f in plan.files
+        if registry.file_ships(plan.pack, f.dest[len(prefix):], harness)
+    ]
+
+    def keep(names: list[str]) -> list[str]:
+        return [n for n in names if registry.ships(n, harness)]
+
+    return PluginPlan(
+        pack=plan.pack,
+        name=plan.name,
+        description=plan.description,
+        keywords=list(plan.keywords),
+        files=files,
+        commands=keep(plan.commands),
+        agents=keep(plan.agents),
+        skills=keep(plan.skills),
+    )
 
 
 def render_marketplace_manifest(
@@ -628,10 +734,11 @@ def render_bootstrap_script() -> str:
 # Generated by `kitt build-plugins`. Do not edit by hand: the next
 # `/plugin update` overwrites it.
 #
-# uv is the only prerequisite. It is a static binary that provisions
-# its own Python, installs into the user profile, and needs no admin
-# rights. First launch resolves the server's two dependencies from
-# PyPI into a venv beside the bundled server; later launches reuse it.
+# uv is the only prerequisite. It is a static binary that installs
+# into the user profile and needs no admin rights. First launch picks a
+# Python inside the server's `requires-python` range (downloading one
+# if none is installed) and installs the locked dependencies from PyPI
+# into a venv beside the bundled server; later launches reuse it.
 set -euo pipefail
 
 plugin_root="${KITT_PLUGIN_ROOT:-${CLAUDE_PLUGIN_ROOT:-}}"
@@ -671,6 +778,10 @@ def render_server_pyproject(version: str) -> str:
     dependencies (see :data:`SERVER_DEPENDENCIES`) so the semantic
     half of CRAG works out of the box; the ``bedrock`` extra stays
     opt-in.
+
+    ``requires-python`` is :data:`SERVER_REQUIRES_PYTHON`, the range
+    the locked wheels cover, so ``uv run`` chooses a compatible
+    interpreter on its own whatever the machine's default Python is.
     """
     deps = "\n".join(f'    "{dep}",' for dep in SERVER_DEPENDENCIES)
     return f"""# Generated by `kitt build-plugins`. Do not edit by hand.
@@ -683,7 +794,7 @@ def render_server_pyproject(version: str) -> str:
 name = "kitt"
 version = "{version}"
 description = "KITT MCP server, bundled inside the kitt-core Claude Code plugin"
-requires-python = ">=3.10"
+requires-python = "{SERVER_REQUIRES_PYTHON}"
 dependencies = [
 {deps}
 ]
@@ -746,7 +857,9 @@ skills call. Add the rest as needed.
 
 `kitt-core` runs its MCP server through [uv](https://docs.astral.sh/uv/).
 uv is a static binary, installs into your user profile, needs no admin
-rights, and provisions its own Python, so nothing else is required.
+rights, and picks a Python in the server's supported range
+(`{SERVER_REQUIRES_PYTHON}`), downloading one when none is installed,
+so nothing else is required.
 
 - Windows: `powershell -c "irm https://astral.sh/uv/install.ps1 | iex"`,
   or `winget install astral-sh.uv`
@@ -759,6 +872,11 @@ pack scripts run there unchanged.
 The server ships a `uv.lock`, so first MCP launch installs exactly the
 pinned versions and takes a few seconds. Later launches reuse the
 resolved environment.
+
+Semantic search for learnings (fastembed) installs everywhere except
+Intel Macs and macOS 13 on Python 3.14, and Windows on Arm on Python 3.10,
+where onnxruntime ships no wheel; there `learnings_search` falls back to
+its deterministic prefilter.
 """
 
 
@@ -812,8 +930,15 @@ def _copy_file(source: Path, dest: Path) -> None:
     shutil.copy2(source, dest)
 
 
-def _emit_file(source: Path, dest: Path, prefix: str) -> None:
-    """Copy one catalog file, rewriting tool names in markdown.
+def _emit_file(
+    source: Path,
+    dest: Path,
+    prefix: str,
+    registry: RoleRegistry | None = None,
+    harness: str = "claude",
+) -> None:
+    """Copy one catalog file, resolving role tokens and rewriting tool
+    names in markdown.
 
     Everything else is a byte-for-byte copy, so ``copy2``'s mode
     preservation still covers the executable scripts packs ship.
@@ -822,6 +947,8 @@ def _emit_file(source: Path, dest: Path, prefix: str) -> None:
         _copy_file(source, dest)
         return
     text = source.read_text(encoding="utf-8")
+    if registry is not None:
+        text = registry.resolve_text(text, harness, str(source))
     _write_text(dest, rewrite_tool_names(text, prefix))
 
 
@@ -832,6 +959,7 @@ def _write_server_bundle(
     version: str,
     prefix: str,
     previous_lock: bytes | None = None,
+    registry: RoleRegistry | None = None,
 ) -> int:
     """Copy the server into ``kitt-core/server/``. Returns the file count.
 
@@ -846,7 +974,9 @@ def _write_server_bundle(
       install resolve identically. Markdown here gets the same tool-name
       rewrite as the component tree: ``get_pack_template`` hands this
       content straight to a model, so a source-form tool name in a
-      template is as dead as one in a skill body.
+      template is as dead as one in a skill body. Role tokens are
+      resolved too, although the wheel install serves these files raw,
+      so ``tests/test_roles.py`` (T7) keeps tokens out of them.
     * ``server/pyproject.toml`` - runtime dependencies and the
       ``kitt-serve`` entry point.
     * ``server/uv.lock`` - the pinned resolution of those dependencies,
@@ -866,7 +996,12 @@ def _write_server_bundle(
         subtree = catalog_root.joinpath(*parts)
         for source in _walk_files(subtree):
             rel = source.relative_to(subtree)
-            _emit_file(source, resources_dir.joinpath(*parts, *rel.parts), prefix)
+            _emit_file(
+                source,
+                resources_dir.joinpath(*parts, *rel.parts),
+                prefix,
+                registry,
+            )
             count += 1
 
     catalog_yaml = repo_root / "catalog.yaml"
@@ -974,7 +1109,10 @@ def build_plugins(
     version = to_semver(__version__)
     source_base, manifest_path = _resolve_manifest_location(out_dir, marketplace_root)
 
-    plans = plan_plugins(catalog_root, catalog_yaml)
+    registry = load_registry(catalog_root)
+    all_plans = plan_plugins(catalog_root, catalog_yaml)
+    plans = [scope_plan(p, registry, "claude") for p in all_plans]
+    plans = [p for p in plans if p.ships_components]
     if not plans:
         raise BuildPluginsError(
             f"No pack under {catalog_root} ships commands, agents or skills."
@@ -992,7 +1130,9 @@ def build_plugins(
     copilot_plans = None
     if copilot_out is not None:
         copilot_plans, copilot_source_base, copilot_manifest_path = (
-            _plan_copilot(out_dir, copilot_out, marketplace_root, plans)
+            _plan_copilot(
+                out_dir, copilot_out, marketplace_root, all_plans, registry
+            )
         )
 
     previous_lock = _read_previous_lock(out_dir)
@@ -1007,11 +1147,13 @@ def build_plugins(
     file_count = 0
     for plan in plans:
         for emitted in plan.files:
-            _emit_file(emitted.source, out_dir / emitted.dest, prefix)
+            _emit_file(emitted.source, out_dir / emitted.dest, prefix, registry)
             file_count += 1
         _write_text(
             out_dir / plan.name / PLUGIN_MANIFEST_DIR / PLUGIN_MANIFEST_NAME,
-            render_plugin_manifest(plan, version),
+            render_plugin_manifest(
+                plan, version, plugin_role_metadata(plan, registry)
+            ),
         )
         file_count += 1
 
@@ -1020,9 +1162,16 @@ def build_plugins(
     _write_text(
         core_dir / BOOTSTRAP_SCRIPT_REL, render_bootstrap_script(), executable=True
     )
-    file_count += 2
+    _write_text(core_dir / RESOLVED_DATA_REL, registry.resolved_json("claude"))
+    file_count += 3
     file_count += _write_server_bundle(
-        core_dir, repo_root, catalog_root, version, prefix, previous_lock
+        core_dir,
+        repo_root,
+        catalog_root,
+        version,
+        prefix,
+        previous_lock,
+        registry,
     )
 
     _write_text(
@@ -1042,6 +1191,7 @@ def build_plugins(
             version,
             copilot_source_base,
             copilot_manifest_path,
+            registry,
         )
 
     return BuildResult(
@@ -1060,6 +1210,7 @@ def _plan_copilot(
     copilot_out: Path,
     marketplace_root: Path | None,
     plans: list[PluginPlan],
+    registry: RoleRegistry,
 ) -> tuple[list[CopilotPluginPlan], str, Path]:
     """Render every Copilot plugin in memory and check it, before any write."""
     from .copilot_plugins import (
@@ -1078,9 +1229,21 @@ def _plan_copilot(
 
     prefix = copilot_tool_prefix(MCP_SERVER_KEY)
     copilot_plans = [
-        plan_copilot_plugin(plan, prefix, copilot_rewrite_tool_names)
+        plan_copilot_plugin(plan, prefix, copilot_rewrite_tool_names, registry)
         for plan in plans
     ]
+    copilot_plans = [
+        p for p in copilot_plans if p.agents or p.skills
+    ]
+    core = next((p for p in copilot_plans if p.pack == CORE_PACK), None)
+    if core is None:
+        raise BuildPluginsError(
+            f"Pack {CORE_PACK!r} ships nothing to Copilot; it carries the MCP "
+            "server and cannot be skipped."
+        )
+    core.files[RESOLVED_DATA_REL] = registry.resolved_json("copilot").encode(
+        "utf-8"
+    )
     problems = check_copilot_collisions(copilot_plans)
     if problems:
         raise PluginCollisionError(
@@ -1112,6 +1275,7 @@ def _write_copilot_tree(
     version: str,
     source_base: str,
     manifest_path: Path,
+    registry: RoleRegistry,
 ) -> CopilotBuildResult:
     from .copilot_plugins import (
         COPILOT_MANIFEST_DIR,
@@ -1153,6 +1317,7 @@ def _write_copilot_tree(
         PLUGIN_RESOURCES_DIRNAME,
         copilot_tool_prefix(MCP_SERVER_KEY),
         copilot_rewrite_tool_names,
+        registry.resolver("copilot"),
     )
 
     # Same entry shape as the Claude marketplace; the plans carry the

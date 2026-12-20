@@ -257,12 +257,6 @@ and describe a *user's* project or home directory, not this repo. These
 four are the ones that can only mean this repo's own tree."""
 
 ILLUSTRATIVE_PATHS: dict[str, str] = {
-    # kitt-create-agent-skills teaches skill layout in the abstract; these
-    # three name files in a hypothetical skill the reader is about to
-    # write, not files in this repo.
-    "scripts/deploy.sh": "example command in references/using-scripts.md",
-    "scripts/helper.py": "example layout in references/skill-structure.md",
-    "templates/plan-template.md": "example in references/using-templates.md",
     # crew/templates/README.md documents where crew stubs land in the
     # OPERATOR's project. `docs/` there is their repo's docs directory.
     "docs/coder-spec.md": "target path inside an operator's project",
@@ -389,10 +383,6 @@ THIRD_PARTY_SERVERS: dict[str, str] = {
     # integrations, and each one is named here so that a NEW foreign
     # prefix appearing in the catalog fails this test instead of
     # blending in.
-    "memory": "hook-matcher examples in kitt-create-hooks",
-    "filesystem": "hook-matcher examples in kitt-create-hooks",
-    "github": "hook-matcher examples in kitt-create-hooks",
-    "context7": "library-docs lookup suggested by the authoring skills",
     "ag-mcp": "kitt-doctor reports whether an AG-Grid MCP is registered",
     "plugin_atlassian_atlassian": (
         "the Atlassian plugin's real runtime namespace, verified against a "

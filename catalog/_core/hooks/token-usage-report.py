@@ -24,6 +24,10 @@ What is EXACT vs ESTIMATED (stated so the numbers are not oversold):
   * Per-tool ``result_est`` is the tool's result size in characters / 4 --
     an ESTIMATE of the context each tool injected (re-read every later turn).
   * ``est_total`` = gen_output + result_est. A ranking aid, not a bill.
+  * GitHub Copilot CLI sessions (``"harness": "copilot"``) carry no
+    totals (``null``: Copilot's hook payloads report no token usage) and
+    no gen_output; their calls and result_est still count. The report
+    says how many sessions lack totals rather than reading them as zero.
 """
 
 from __future__ import annotations
@@ -68,9 +72,14 @@ def aggregate(sidecar: dict[str, Any], only: str) -> dict[str, Any]:
         sessions = {only: sessions[only]}
     totals = {k: 0 for k, _ in TOTAL_FIELDS}
     tools: dict[str, dict[str, int]] = {}
+    without_totals = 0
     for s in sessions.values():
+        session_totals = s.get("totals")
+        if not isinstance(session_totals, dict):
+            without_totals += 1
+            session_totals = {}
         for k, _ in TOTAL_FIELDS:
-            totals[k] += int(s.get("totals", {}).get(k, 0))
+            totals[k] += int(session_totals.get(k, 0))
         for name, t in s.get("tools", {}).items():
             agg = tools.setdefault(name, {f: 0 for f in TOOL_FIELDS})
             for f in TOOL_FIELDS:
@@ -80,7 +89,10 @@ def aggregate(sidecar: dict[str, Any], only: str) -> dict[str, Any]:
         key=lambda kv: kv[1]["gen_output_tokens"] + kv[1]["result_tokens_est"],
         reverse=True,
     )
-    return {"session_count": len(sessions), "totals": totals, "tools": ranked}
+    out: dict[str, Any] = {"session_count": len(sessions), "totals": totals, "tools": ranked}
+    if without_totals:
+        out["sessions_without_totals"] = without_totals
+    return out
 
 
 def _n(x: int) -> str:
@@ -93,6 +105,12 @@ def render_text(agg: dict[str, Any], md: bool) -> str:
     L.append(f"{h1}KITT Token Usage Retrospective")
     L.append("")
     L.append(f"Sessions: {agg['session_count']}")
+    if agg.get("sessions_without_totals"):
+        L.append(
+            f"Sessions without token totals: {agg['sessions_without_totals']} "
+            "(GitHub Copilot CLI: hook payloads carry no token usage; only "
+            "calls and result_est are recorded for them)"
+        )
     L.append("")
     t = agg["totals"]
     L.append(("## " if md else "") + "Authoritative session totals (exact)")
@@ -142,8 +160,11 @@ def main() -> None:
     sidecar = load(resolve_sidecar(args.sidecar))
     agg = aggregate(sidecar, args.session)
     if args.json:
-        print(json.dumps({"session_count": agg["session_count"], "totals": agg["totals"],
-                          "tools": {n: d for n, d in agg["tools"]}}, indent=2))
+        doc = {"session_count": agg["session_count"], "totals": agg["totals"],
+               "tools": {n: d for n, d in agg["tools"]}}
+        if agg.get("sessions_without_totals"):
+            doc["sessions_without_totals"] = agg["sessions_without_totals"]
+        print(json.dumps(doc, indent=2))
     else:
         print(render_text(agg, args.markdown))
 

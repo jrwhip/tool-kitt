@@ -300,8 +300,9 @@ def _derive_api_contract_section(
     """The proposed ``api_contract`` block for the target, or ``None``.
 
     Detection recognises OpenAPI producers (springdoc) and consumers
-    (openapi-generator-cli), which get ``kind: openapi``, and Turbo JAM
-    static sites, which have no API and get ``kind: none``. GraphQL
+    (openapi-generator-cli), which get ``kind: openapi``, and static
+    sites (``language: html``, Turbo JAM or plain), which have no API
+    and get ``kind: none``. GraphQL
     projects declare the block by hand; see kitt-yml-schema.md.
 
     Every recognised backend or frontend framework gets a block, even when
@@ -312,7 +313,9 @@ def _derive_api_contract_section(
     still gets nothing; there is no sensible default to offer.
     """
     framework = profile.get("framework")
-    if framework == "turbo-jam":
+    if framework == "turbo-jam" or profile.get("language") == "html":
+        # Any static site (Turbo JAM or plain HTML) serves pages, not an
+        # API. Without a block the crew would stop at setup.
         return _ContractProposal(
             kind=API_CONTRACT_KIND_NONE,
             comment=(

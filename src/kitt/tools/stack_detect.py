@@ -428,18 +428,20 @@ _SITE_HTML_MAX_FILES = 25
 _SNIFF_BYTES = 64 * 1024
 _VERSION_SNIFF_BYTES = 2048
 
-# A vendored Turbo build: ``turbo.es2017-esm.js``, ``turbo.min.js``,
-# ``turbo.mjs``. ``turbo.json`` (Turborepo's config) does not match.
-_TURBO_FILE_RE = re.compile(r"^turbo[\w.\-]*\.m?js$", re.IGNORECASE)
+# A Turbo build's file name: ``turbo.js``, ``turbo.min.js``,
+# ``turbo.es2017-esm.js``, ``turbo.mjs``, or a versioned ``turbo-8.0.4.js``
+# / ``turbo@8.js``. After ``turbo`` comes a dot or a version, never a
+# word, so ``turbo-helpers.js`` and ``turbocharge.js`` are not evidence,
+# and ``turbo.json`` (Turborepo's config) does not match at all.
+_TURBO_BASENAME = r"turbo(?:\.[\w.\-]+|[-@]v?\d[\w.\-]*)?\.m?js"
+_TURBO_FILE_RE = re.compile(rf"^{_TURBO_BASENAME}$", re.IGNORECASE)
 # An HTML page that loads Turbo: the package name (import map, CDN URL,
-# bare import), a ``<script src>`` whose path mentions turbo, an
-# ``import`` whose specifier does, or any quoted ``.js``/``.mjs`` path
-# that does (an import-map value).
+# bare import), or a quoted path (``<script src>``, ``import``, an
+# import-map value) whose file name is a Turbo build's, optionally with
+# a query string.
 _HTML_TURBO_REF_RE = re.compile(
     r"@hotwired/turbo"
-    r"|<script\b[^>]*\bsrc\s*=\s*[\"'][^\"']*turbo[^\"']*[\"']"
-    r"|\bimport\b[^;\"']*[\"'][^\"']*turbo[^\"']*[\"']"
-    r"|[\"'][^\"'\s]*turbo[^\"'\s]*\.m?js[\"']",
+    rf"|[\"'](?:[^\"'\s]*/)?{_TURBO_BASENAME}(?:\?[^\"'\s]*)?[\"']",
     re.IGNORECASE,
 )
 # Version in a vendored file's license banner (``Turbo 8.0.4``) or in a

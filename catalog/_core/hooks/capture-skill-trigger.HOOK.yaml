@@ -1,13 +1,15 @@
 # Nudge toward kitt-capture-skill once a session accumulates tool calls.
 #
-# Claude-only. A Copilot target and a separate `agentStop` handler existed
-# here and were removed in P2 along with the rest of KITT's Copilot
-# surface: Copilot's transcript is an events.jsonl of
-# `tool.execution_start` records rather than Claude's nested `tool_use`
-# blocks, and `agentStop` supports only decision/reason where `Stop`
-# supports non-blocking `additionalContext`, so the port was a second
-# program rather than a renamed event, and it was never verified against
-# a live firing. Earlier generations kept both; restore them if Copilot support returns.
+# One handler, two harnesses (payload shape detected at run time by
+# kitt_hook_harness.py):
+#
+# - Claude Code: Stop. Counts transcript tool_use blocks since the last
+#   checkpoint; nudges via hookSpecificOutput.additionalContext.
+# - Copilot CLI: postToolUse, not agentStop. Copilot's agentStop output
+#   can only block (forcing a new turn) or allow, so it has no
+#   non-blocking channel; postToolUse documents a top-level
+#   additionalContext and fires once per tool call, so the handler counts
+#   calls itself and needs no transcript. See docs/copilot-hooks.md.
 name: capture-skill-trigger
 description: >-
   Nudge the agent to consider running kitt-capture-skill once a session
@@ -20,3 +22,5 @@ targets:
     # schema still expects the key, and omitting it leaves re-registration
     # unable to normalize an entry that has one.
     matcher: ""
+  copilot:
+    event: postToolUse

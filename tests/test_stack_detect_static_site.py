@@ -185,6 +185,40 @@ class TestTurborepoIsNotTurboJam:
         assert all(t["framework"] != "turbo-jam" for t in result["targets"])
 
 
+class TestLookalikeNamesAreNotTurbo:
+    """Only a Turbo build's own file name is evidence, not any name containing "turbo"."""
+
+    def test_lookalike_vendored_files_are_not_evidence(self, tmp_path: Path):
+        site = _mk_site(tmp_path / "site")
+        _vendor_turbo(site, "tests/turbo-helpers.js")
+        _vendor_turbo(site, "js/turbocharge.js")
+        target = _detect(site)["targets"][0]
+        assert target["language"] == "html"
+        assert target["framework"] is None
+
+    def test_lookalike_script_src_is_not_evidence(self, tmp_path: Path):
+        site = _mk_site(
+            tmp_path / "site",
+            index='<html><head><script src="/js/turbo-helpers.js"></script></head></html>',
+        )
+        assert _detect(site)["targets"][0]["framework"] is None
+
+    def test_versioned_vendored_build_is_evidence(self, tmp_path: Path):
+        site = _mk_site(tmp_path / "site")
+        _vendor_turbo(site, "vendor/turbo-8.0.4.js")
+        assert _detect(site)["targets"][0]["framework"] == "turbo-jam"
+
+    def test_script_src_with_query_string_is_evidence(self, tmp_path: Path):
+        site = _mk_site(
+            tmp_path / "site",
+            index=(
+                '<html><head><script type="module" '
+                'src="/js/turbo.min.js?v=3"></script></head></html>'
+            ),
+        )
+        assert _detect(site)["targets"][0]["framework"] == "turbo-jam"
+
+
 class TestStaticSitesInContainersAndWorkspaces:
     def test_git_less_static_site_child_is_a_container_target(self, tmp_path: Path):
         root = tmp_path / "sites"

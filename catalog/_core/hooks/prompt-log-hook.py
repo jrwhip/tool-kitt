@@ -3,9 +3,9 @@
 prompt-log-hook.py
 
 Appends one structured entry to a prompt log file after every assistant
-turn. Designed as a Stop hook for Claude Code; hook events like Stop are a
-Claude Code feature, so this file is Claude-specific until other CLIs ship
-an equivalent event model.
+turn. Runs as a Stop hook on Claude Code and as an agentStop hook on
+GitHub Copilot CLI; the payload shape is detected per call by
+kitt_hook_harness.py beside this file.
 
 Entry format:
   ---
@@ -19,11 +19,31 @@ the recorded index is the assistant turn this entry summarizes:
   jq -s '.[<index>]' ~/.claude/projects/<encoded-cwd>/<full-session-id>.jsonl
 
 Input: JSON via stdin (hook payload)
+  Claude Code Stop:
   {
     "session_id": "...",
     "transcript_path": "/path/to/transcript.jsonl",
     "cwd": "/path/to/project"
   }
+  Copilot CLI agentStop (camelCase):
+  {
+    "sessionId": "...",
+    "transcriptPath": "/path/to/events.jsonl",
+    "cwd": "/path/to/project",
+    "stopReason": "end_turn"
+  }
+
+Transcript shapes read:
+  Claude Code: one JSON object per line, role/content nested under
+  "message" (a flat top-level role/content is accepted too).
+  Copilot CLI: events.jsonl, one {"type": ..., "data": {...}} per line;
+  "user.message" and "assistant.message" events carry data.content.
+  GitHub does not document this file's format (only the transcriptPath
+  field), so on Copilot this hook is best-effort: an unrecognized
+  transcript is a silent no-op. See docs/copilot-hooks.md.
+
+The hook prints nothing on stdout on either harness (agentStop output
+can only block or allow; this hook does neither).
 
 Environment variables (all optional):
   PROMPT_LOG_PATH    Path to the log file. Default: $cwd/PROMPT_LOG.md.
@@ -60,6 +80,9 @@ import re
 import sys
 from pathlib import Path
 from typing import Any
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from kitt_hook_harness import copilot_event_text, normalize
 
 logger = logging.getLogger("prompt_log_hook")
 logging.basicConfig(level=logging.WARNING, format="[prompt-log-hook] %(message)s")
@@ -181,10 +204,7 @@ def last_pair(messages: list[dict[str, Any]]) -> tuple[str | None, str | None, i
     assistant_text: str | None = None
     assistant_idx: int | None = None
     for i in range(len(messages) - 1, -1, -1):
-        msg = messages[i]
-        role = msg.get("role", "")
-        content = msg.get("content", "")
-        text = extract_text(content)
+        role, text = _role_and_text(messages[i])
         if not text:
             continue
         if role == "assistant" and assistant_text is None:
@@ -195,6 +215,22 @@ def last_pair(messages: list[dict[str, Any]]) -> tuple[str | None, str | None, i
         if user_text and assistant_text:
             break
     return user_text, assistant_text, assistant_idx
+
+
+def _role_and_text(entry: dict[str, Any]) -> tuple[str, str]:
+    """``(role, text)`` for one transcript line of either harness.
+
+    Claude Code nests ``role``/``content`` under ``message`` on real
+    transcripts (the same finding capture-skill-trigger-hook.py records);
+    the flat shape is still accepted. Copilot CLI lines are
+    ``{"type": "user.message"|"assistant.message", "data": {...}}``.
+    """
+    copilot = copilot_event_text(entry)
+    if copilot is not None:
+        return copilot
+    message = entry.get("message")
+    source = message if isinstance(message, dict) else entry
+    return str(source.get("role", "")), extract_text(source.get("content", ""))
 
 
 _ACTION_PATTERN = re.compile(
@@ -309,9 +345,9 @@ def ensure_log_exists(path: Path) -> bool:
 # -- Main ---------------------------------------------------------------------
 
 def main() -> None:
-    payload = load_stdin()
-    cwd = payload.get("cwd", os.getcwd())
-    transcript_path = payload.get("transcript_path", "")
+    payload = normalize(load_stdin())
+    cwd = payload.cwd or os.getcwd()
+    transcript_path = payload.transcript_path
 
     prompt_log = resolve_log_path(cwd)
     if not ensure_log_exists(prompt_log):
@@ -329,7 +365,7 @@ def main() -> None:
     user_text = scrub(user_text) or ""
     assistant_text = scrub(assistant_text)
 
-    session_id = payload.get("session_id", "")
+    session_id = payload.session_id
     summary = summarize(assistant_text)
     append_log(prompt_log, user_text, summary, session_id, assistant_idx)
 

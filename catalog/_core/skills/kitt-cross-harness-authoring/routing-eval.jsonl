@@ -1,0 +1,8 @@
+{"intent": "we need to start porting a skill from our claude setup over so the copilot users get it too", "expected_skill": "kitt-cross-harness-authoring"}
+{"intent": "help me with porting a claude hook to copilot, the branch guard one", "expected_skill": "kitt-cross-harness-authoring"}
+{"intent": "I'm writing a copilot custom agent for the release checks", "expected_skill": "kitt-cross-harness-authoring"}
+{"intent": "what's involved in making a command work on copilot when it has no slash commands", "expected_skill": "kitt-cross-harness-authoring"}
+{"intent": "deploy the api to staging", "expected_skill": null}
+{"intent": "review this pull request for bugs", "expected_skill": null}
+{"intent": "my copilot subscription renewal failed", "expected_skill": null}
+{"intent": "port the database to postgres", "expected_skill": null}

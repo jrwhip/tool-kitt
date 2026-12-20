@@ -2,16 +2,24 @@
 """
 configure_git_guard.py
 
-Registers the git-branch-guard.sh PreToolUse hook in
-<project-root>/.claude/settings.json. Removes any conflicting
-`Bash(git commit *)` and `Bash(git push *)` entries from the project's
-permissions.allow / permissions.deny lists, since the hook now provides
-the branch-conditional logic those static rules used to approximate.
+Registers the git-branch-guard.sh hook for one harness.
+
+  --harness claude   (default) PreToolUse hook in
+                     <project-root>/.claude/settings.json. Removes any
+                     conflicting `Bash(git commit *)` and `Bash(git push *)`
+                     entries from permissions.allow / permissions.deny,
+                     since the hook now provides the branch-conditional
+                     logic those static rules used to approximate.
+  --harness copilot  preToolUse hook in
+                     <project-root>/.github/hooks/kitt-git-branch-guard.json
+                     (bash only: the guard is a bash + jq script, so no
+                     PowerShell command is registered).
 
 Idempotent: re-running skips work that is already done.
 
 Usage:
-  python3 configure_git_guard.py [--project-root PATH] [--dry-run]
+  python3 configure_git_guard.py [--harness {claude,copilot}]
+      [--project-root PATH] [--dry-run]
 
 Default project root is the current working directory. Guard script path
 is resolved relative to this script's location in the kitt-core plugin's
@@ -27,6 +35,11 @@ import sys
 from pathlib import Path
 
 SCRIPT_DIR = Path(__file__).resolve().parent
+sys.path.insert(0, str(SCRIPT_DIR))
+import kitt_copilot_hooks  # noqa: E402
+
+HOOK_NAME = "git-branch-guard"
+COPILOT_EVENT = "preToolUse"
 GUARD_PATH = (SCRIPT_DIR.parent / "hooks" / "git-branch-guard.sh").resolve()
 
 REPLACED_RULES = {"Bash(git commit *)", "Bash(git push *)"}
@@ -93,6 +106,25 @@ def configure_git_guard(settings_path: Path, hook_command: str, dry_run: bool) -
         print(f"  removed from deny: {removed_deny}")
 
 
+def register_copilot_guard(project_root: Path, dry_run: bool) -> None:
+    entry = kitt_copilot_hooks.render_entry(
+        kitt_copilot_hooks.bash_command("bash", GUARD_PATH), None
+    )
+    try:
+        result, path = kitt_copilot_hooks.register(
+            project_root, HOOK_NAME, COPILOT_EVENT, GUARD_PATH, entry, dry_run
+        )
+    except kitt_copilot_hooks.CopilotHookError as e:
+        print(f"  ERROR: {e}")
+        sys.exit(1)
+    if result == "unchanged":
+        print(f"  ok       preToolUse hook already registered in {path}")
+    elif dry_run:
+        print(f"  [dry-run] would be {result}: preToolUse hook in {path}")
+    else:
+        print(f"  {result} preToolUse hook in {path}")
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(
         description=__doc__,
@@ -103,6 +135,12 @@ def main() -> None:
         type=Path,
         default=Path.cwd(),
         help="Project root directory (default: current working directory).",
+    )
+    parser.add_argument(
+        "--harness",
+        choices=("claude", "copilot"),
+        default="claude",
+        help="Harness to register the hook for (default: claude).",
     )
     parser.add_argument(
         "--dry-run",
@@ -125,7 +163,7 @@ def main() -> None:
     settings_path = project_root / ".claude" / "settings.json"
 
     print("=" * 60)
-    print("  Configure Git Branch Guard")
+    print(f"  Configure Git Branch Guard ({args.harness})")
     print("=" * 60)
     print(f"  Project root : {project_root}")
     print(f"  Guard script : {GUARD_PATH}")
@@ -139,6 +177,14 @@ def main() -> None:
         current_mode = GUARD_PATH.stat().st_mode
         GUARD_PATH.chmod(current_mode | 0o111)
         print(f"  chmod +x     {GUARD_PATH}")
+
+    if args.harness == "copilot":
+        register_copilot_guard(project_root, args.dry_run)
+        print()
+        if not args.dry_run:
+            print("  Done. Restart Copilot CLI for the preToolUse hook to take effect.")
+        print("=" * 60)
+        return
 
     configure_git_guard(settings_path, hook_command, args.dry_run)
 

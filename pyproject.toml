@@ -4,7 +4,10 @@ dynamic = ["version"]
 description = "KITT: a right-sized agent harness for Claude Code (MCP tools, skills, agents, commands)"
 readme = "README.md"
 license = "MIT"
-requires-python = ">=3.10"
+# Same range as the bundled server (kitt.build_plugins.SERVER_REQUIRES_PYTHON,
+# held equal by tests/test_build_plugins.py): the `embeddings` extra pulls in
+# onnxruntime, which ships wheels only, and the lock has none past CPython 3.14.
+requires-python = ">=3.10,<3.15"
 authors = [
     { name = "Jared Whipple" }
 ]
@@ -19,6 +22,8 @@ classifiers = [
     "Programming Language :: Python :: 3.10",
     "Programming Language :: Python :: 3.11",
     "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Programming Language :: Python :: 3.14",
     "Topic :: Software Development :: Libraries :: Python Modules",
 ]
 dependencies = [
@@ -73,7 +78,12 @@ include = [
 # on first encode). Without this extra, learnings_search falls back
 # to the deterministic prefilter; the crew still works.
 embeddings = [
-    "fastembed>=0.7",
+    # Kept equal to kitt.build_plugins.SERVER_DEPENDENCIES (a test holds
+    # them in lockstep); the markers there say why fastembed and
+    # onnxruntime are platform-conditional.
+    "fastembed>=0.7; (sys_platform != 'darwin' and sys_platform != 'win32') or (sys_platform == 'darwin' and python_full_version < '3.14') or (sys_platform == 'darwin' and platform_machine == 'arm64' and platform_release >= '23') or (sys_platform == 'win32' and platform_machine != 'ARM64') or (sys_platform == 'win32' and python_full_version >= '3.11')",
+    "onnxruntime<1.24; sys_platform == 'darwin' and python_full_version < '3.14'",
+    "onnxruntime>=1.24.2; (sys_platform != 'darwin' and python_full_version >= '3.11') or (sys_platform == 'darwin' and python_full_version >= '3.14' and platform_machine == 'arm64' and platform_release >= '23')",
     "numpy>=1.24",
 ]
 # Optional Amazon Bedrock embedding provider (Titan Text Embeddings V2).

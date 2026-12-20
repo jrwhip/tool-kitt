@@ -1,0 +1,8 @@
+{"intent": "go ahead and start syncing stack review rules into REVIEW.md for the frontend and api repos", "expected_skill": "kitt-sync-review-rules"}
+{"intent": "I want the official reviewer to stop being generic, so we're making automated code review check our stack conventions now", "expected_skill": "kitt-sync-review-rules"}
+{"intent": "the angular pack was updated last week, time for refreshing review rules after a stack pack changed", "expected_skill": "kitt-sync-review-rules"}
+{"intent": "review this pull request for bugs", "expected_skill": null}
+{"intent": "fix the merge conflict in REVIEW.md", "expected_skill": null}
+{"intent": "write a code review checklist for new hires", "expected_skill": null}
+{"intent": "what did the reviewer say about my last PR", "expected_skill": null}
+{"intent": "add copilot as a required reviewer on github", "expected_skill": null}

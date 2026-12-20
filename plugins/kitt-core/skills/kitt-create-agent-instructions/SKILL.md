@@ -1,19 +1,19 @@
 ---
 name: kitt-create-agent-instructions
-description: Scaffold a project's agent-instructions files (AGENTS.md plus per-CLI pointers for Claude Code, Gemini CLI, and GitHub Copilot) from the detected stack so a fresh AI session in this project has working context. Preview-then-confirm; never writes without operator approval. Companion to `/kitt-create-yml`; run this AFTER `kitt.yml` exists. Use when scaffolding AGENTS.md, writing per-CLI pointer files, or generating agent instructions from the detected stack.
+description: Write the KITT block of a project's AGENTS.md (read kitt.yml and the specs first; at a workspace root, the members table and the one-home-member-per-REQ rule), plus optional per-CLI pointer files. Preview-then-confirm; never writes without operator approval. Companion to `/kitt-create-yml`; run this AFTER `kitt.yml` exists. Use when scaffolding AGENTS.md, writing per-CLI pointer files, or generating agent instructions from the detected stack.
 ---
 
 <objective>
-Generate a project's agent-instructions files from the detected stack. The canonical `AGENTS.md` tells the AI:
-- What this project is.
-- How to build, test, and lint.
-- Where `kitt.yml` and the specs live (and that the AI must read them first).
-- What framework patterns the project demands.
-- Where the source, tests, and key directories are.
+Write the part of a project's `AGENTS.md` that only KITT knows: read `kitt.yml` and the specs before any work, and, at a workspace root, how the member repos fit together. Claude Code and Copilot CLI both read `AGENTS.md` natively, so one file serves both.
 
-Three pointer files (`CLAUDE.md`, `GEMINI.md`, `.github/copilot-instructions.md`) ride alongside so teammates on different CLIs (Claude Code, Gemini CLI, GitHub Copilot) all get the same context. Claude and Gemini files are one-line `@AGENTS.md` imports. The Copilot file stays a short self-contained reference: import support on Copilot is version-dependent (the CLI expands `@`-imports since v1.0.66, but older versions and the IDE integrations do not), so the plain reference works everywhere.
+General codebase notes (build, test, lint, layout) are not KITT's job. On this harness: Use `/init`. This skill adds the KITT block to whatever that produced, or writes a short project section itself from `detect_stack` when nothing exists yet.
 
-Without these files, a fresh AI session in this project defaults to training-data assumptions, which are usually wrong. This skill closes that gap.
+`AGENTS.md` tells the AI:
+- Where `kitt.yml` and the specs live, and that it must read them first. This block is the reason the skill exists.
+- At a workspace root: the members, how they relate, and the one-home-member-per-REQ rule (root variant below).
+- What the project is, how to build, test and lint, and where the key directories are, kept short.
+
+Pointer files are optional. Claude Code reads `AGENTS.md` when there is no `CLAUDE.md`, and Copilot CLI reads `AGENTS.md` and `CLAUDE.md` itself. Offer a one-line `@AGENTS.md` `CLAUDE.md` only when the project already keeps a `CLAUDE.md` or the operator asks, and a short `.github/copilot-instructions.md` reference only for teammates on Copilot's IDE integrations, which do not read `AGENTS.md` imports on older versions.
 </objective>
 
 <when_to_run>
@@ -31,17 +31,16 @@ Do NOT run during a crew run; this is out-of-band setup.
 
 3. **Call `mcp__plugin_kitt-core_kitt__detect_stack`** with the resolved absolute workspace path.
 
-4. **Draft the four files yourself.** There is no proposal tool; compose the content directly from the detection JSON and, when present, the target's `kitt.yml` and specs. `AGENTS.md` follows the outline in `<objective>` above (project identity, build/test/lint commands, the `kitt.yml`-and-specs pointer, framework patterns, key directories). `CLAUDE.md` and `GEMINI.md` are each a one-line `@AGENTS.md` import. `copilot-instructions.md` is a short self-contained reference (not an `@`-import) pointing at `AGENTS.md`.
+4. **Draft `AGENTS.md` yourself.** There is no proposal tool; compose it from the detection JSON and, when present, the target's `kitt.yml` and specs. Lead with the KITT block: a short note telling the agent to read `kitt.yml` and the spec files it names before doing any work. Then the project section from `<objective>`. If an `AGENTS.md` already exists, propose adding the KITT block to it rather than replacing it. Draft a pointer file only when `<objective>` calls for one.
 
-   **Root variant.** At a workspace root, `AGENTS.md` follows the workspace shape instead of the single-project outline: one line on what the workspace is; a members table (path, role, slug, one-line purpose, build and test commands per member, taken from `detect_stack`'s `workspace.members` and each member's own `kitt.yml`); how the members relate (who owns the API contract, who consumes the generated client, what the test suite exercises; or, when the members share no API, that each stands alone); the rules "read a member's own `AGENTS.md` before editing inside it", "every member is its own git repository, commit inside the member", and "the crew writes to one home member per REQ, named by the REQ's `project:` field"; and where the root `kitt.yml`, root `LEARNINGS.md`, and each member's `kitt.yml` live. Build, test, and lint commands are per member, in the table, not at the top. The pointer files are unchanged, and the Copilot file lands at `<workspace_root>/.github/copilot-instructions.md`.
+   **Root variant.** At a workspace root, `AGENTS.md` follows the workspace shape instead of the single-project outline: one line on what the workspace is; a members table (path, role, slug, one-line purpose, build and test commands per member, taken from `detect_stack`'s `workspace.members` and each member's own `kitt.yml`); how the members relate (who owns the API contract, who consumes the generated client, what the test suite exercises; or, when the members share no API, that each stands alone); the rules "read a member's own `AGENTS.md` before editing inside it", "every member is its own git repository, commit inside the member", and "the crew writes to one home member per REQ, named by the REQ's `project:` field"; and where the root `kitt.yml`, root `LEARNINGS.md`, and each member's `kitt.yml` live. Build, test, and lint commands are per member, in the table, not at the top. Any Copilot pointer file lands at `<workspace_root>/.github/copilot-instructions.md`.
 
 5. **Show the operator each proposed file verbatim** inside its own fenced markdown block. State explicitly where each file will land:
    - `AGENTS.md` -> `<target_dir>/AGENTS.md`
-   - `CLAUDE.md` -> `<target_dir>/CLAUDE.md`
-   - `GEMINI.md` -> `<target_dir>/GEMINI.md`
-   - `copilot-instructions.md` -> `<workspace_path>/.github/copilot-instructions.md` (workspace-root only; Copilot does not look anywhere else)
+   - optional `CLAUDE.md` -> `<target_dir>/CLAUDE.md`
+   - optional `copilot-instructions.md` -> `<workspace_path>/.github/copilot-instructions.md` (workspace-root only; Copilot does not look anywhere else)
 
-6. **Ask the operator to confirm.** Default answer is no. Common confirmations: "yes", "write them", "ship it". Ambiguous = re-ask. The operator may also opt out of specific variants ("skip the Copilot one"); record which to skip.
+6. **Ask the operator to confirm.** Default answer is no. Common confirmations: "yes", "write them", "ship it". Ambiguous = re-ask. The operator may also opt out of a pointer file; record which to skip.
 
 7. **On confirm: write each requested file yourself** at its documented destination. There is no writer tool for this; check each destination path first, and if a file already exists there, do not overwrite it silently. Report `Skipped (exists)` for that file and ask the operator whether to proceed with an explicit overwrite. Skip any variant the operator opted out of.
 
@@ -75,26 +74,20 @@ Example skill turn after a successful propose for an Nx-monorepo Angular app at 
 > @AGENTS.md
 > ```
 >
-> `GEMINI.md` -> `/repo/example/apps/example-app/GEMINI.md`:
->
-> ```markdown
-> @AGENTS.md
-> ```
->
 > `copilot-instructions.md` -> `/repo/example/.github/copilot-instructions.md`:
 >
 > ```markdown
 > See AGENTS.md in the repo root for project context.
 > ```
 >
-> Write all four? (yes / yes-but-skip-<variant> / no)
+> Write all three? (yes / yes-but-skip-<file> / no)
 </output_format>
 
 <role_boundaries>
 You MAY:
 - Call `mcp__plugin_kitt-core_kitt__detect_stack`.
 - Read project files for context.
-- Draft the four files' content directly and write them with the Write tool at their documented destinations, after checking for and refusing to silently overwrite existing files.
+- Draft the files' content directly and write them with the Write tool at their documented destinations, after checking for and refusing to silently overwrite existing files.
 - Echo the proposed files verbatim.
 
 You MAY NOT:

@@ -32,16 +32,32 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-The following catalog entries descend from that project. Each has been
+The following catalog entry descends from that project. It has been
 re-authored since, and the current text is this project's own.
 
-- `auditors`: the skill, slash-command, and subagent auditor agents, and
-  the `audit-skill`, `audit-slash-command`, `audit-subagent`, and
-  `heal-skill` commands.
-- `_core` commands: `add-to-todos`, `check-todos`, `consider` (and its
-  mental-model variants), `create-plan`, `debug`, `run-plan`.
-- `_core` skills: `create-agent-skills`, `create-hooks`,
-  `create-meta-prompts`, `create-plans`, `create-slash-commands`,
-  `create-subagents`, `debug-like-expert`, `whats-next`.
-- `meta-authoring` commands: `create-agent-skill`, `create-hook`,
-  `create-meta-prompt`, `create-slash-command`, `create-subagent`.
+- `_core` skill: `whats-next`.
+
+Earlier releases carried more descendants of that project (the auditor
+agents and commands, the todo, planning, debugging and mental-model
+commands, the authoring skills and their command aliases). They were
+retired on 2026-12-08; `catalog/artifacts.yaml` records each one.
+
+## Vendored third-party material
+
+### `code-simplifier` agent (Apache License 2.0)
+
+`catalog/_core/agents/code-simplifier.md` is a copy of the
+`code-simplifier` agent from Anthropic's
+[claude-plugins-official](https://github.com/anthropics/claude-plugins-official)
+repository (`plugins/code-simplifier/agents/code-simplifier.md`),
+Copyright Anthropic, licensed under the Apache License, Version 2.0.
+The full license text is at
+`catalog/_core/data/third-party/code-simplifier/LICENSE` and ships with
+the agent at `kitt-core/data/third-party/code-simplifier/LICENSE`.
+
+**Modified.** kitt removed the `model: opus` frontmatter line, changed
+the project-standards source from `CLAUDE.md` to the project's
+agent-instructions file (`AGENTS.md`, `.github/copilot-instructions.md`,
+or `CLAUDE.md`), and added a provenance comment at the top of the body.
+kitt ships it to the GitHub Copilot CLI plugin tree only, because Copilot
+CLI has no `/simplify`; Claude Code users have the built-in `/simplify`.

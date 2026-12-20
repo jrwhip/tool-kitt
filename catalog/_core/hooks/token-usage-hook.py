@@ -6,6 +6,25 @@ Records per-tool token usage for a Claude Code session into a durable
 sidecar, so a retrospective report can attribute cost to the tools that
 drove it. Designed as a Stop hook for Claude Code.
 
+GitHub Copilot CLI (postToolUse, partial by necessity)
+------------------------------------------------------
+Copilot's documented hook payloads carry NO token counts, and the format
+of the transcript behind ``agentStop``'s ``transcriptPath`` is not
+documented. What IS documented on ``postToolUse`` is the tool's name and
+its result text (``toolResult.textResultForLlm``). So on Copilot this
+hook records only the per-tool figures that need nothing else:
+
+- ``calls``              EXACT: one postToolUse invocation per tool call.
+- ``result_chars``       EXACT: length of ``textResultForLlm``.
+- ``result_tokens_est``  ESTIMATE: result_chars / 4, as on Claude.
+
+``gen_output_tokens`` stays 0 and the session ``totals`` are ``null``
+(unknown, not zero), and the session entry carries
+``"harness": "copilot"`` so the report can say which numbers exist.
+The entry is updated incrementally (one call per invocation), not
+recomputed, because there is no transcript to recompute from. See
+docs/copilot-hooks.md for why the turn-level usage cannot be read.
+
 Why this hook exists: token usage is reported by Claude Code per model
 TURN (on each assistant message's ``usage`` object), never per tool. The
 transcript, however, records which tool each turn called (``tool_use``
@@ -65,7 +84,7 @@ figures.
 Silent no-op when: the payload is unparseable, the transcript is missing,
 or the sidecar cannot be written. Safe to register globally.
 
-Install (settings.json), or mirror the skill-usage-hook registration:
+Install (settings.json), or run /kitt-configure-token-usage-hook:
 
   {"hooks": {"Stop": [{"matcher": "",
     "hooks": [{"type": "command",
@@ -81,6 +100,9 @@ import sys
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from kitt_hook_harness import HookPayload, normalize
 
 logger = logging.getLogger("token_usage_hook")
 logging.basicConfig(level=logging.WARNING, format="[token-usage-hook] %(message)s")
@@ -123,7 +145,8 @@ def load_transcript(path: str) -> list[dict[str, Any]]:
 
 def _msg(entry: dict[str, Any]) -> dict[str, Any]:
     """The message body -- nested under 'message' on real transcripts,
-    tolerated flat as well (see skill-usage-hook for why)."""
+    tolerated flat as well: across 40 real transcripts, every line carried
+    `message.role` and none a top-level `role`."""
     m = entry.get("message")
     return m if isinstance(m, dict) else entry
 
@@ -252,8 +275,61 @@ def load_sidecar(path: Path) -> dict[str, Any]:
     return {"version": SIDECAR_VERSION, "sessions": {}}
 
 
+def _empty_tool() -> dict[str, int]:
+    return {"calls": 0, "gen_output_tokens": 0, "result_chars": 0, "result_tokens_est": 0}
+
+
+def record_copilot_tool_call(
+    sidecar: dict[str, Any], payload: HookPayload, now: str
+) -> None:
+    """Fold one Copilot postToolUse invocation into ``sidecar`` in place."""
+    sessions = sidecar.setdefault("sessions", {})
+    session = sessions.get(payload.session_id)
+    if not isinstance(session, dict) or session.get("harness") != "copilot":
+        session = {"harness": "copilot", "totals": None, "tools": {}}
+    tools = session.setdefault("tools", {})
+    name = payload.tool_name or "(unknown tool)"
+    bucket = tools.get(name)
+    if not isinstance(bucket, dict):
+        bucket = _empty_tool()
+    chars = len(payload.tool_result_text or "")
+    bucket["calls"] = int(bucket.get("calls", 0)) + 1
+    bucket["result_chars"] = int(bucket.get("result_chars", 0)) + chars
+    bucket["result_tokens_est"] = (
+        int(bucket.get("result_tokens_est", 0)) + chars // CHARS_PER_TOKEN_EST
+    )
+    bucket.setdefault("gen_output_tokens", 0)
+    tools[name] = bucket
+    session["cwd"] = payload.cwd or os.getcwd()
+    session["updated_at"] = now
+    sessions[payload.session_id] = session
+
+
+def _write_sidecar(sidecar_path: Path, sidecar: dict[str, Any]) -> None:
+    try:
+        sidecar_path.parent.mkdir(parents=True, exist_ok=True)
+        with sidecar_path.open("w", encoding="utf-8") as f:
+            json.dump(sidecar, f, indent=2)
+    except OSError as e:
+        logger.warning("Failed to write sidecar %s: %s", sidecar_path, e)
+        sys.exit(0)
+
+
 def main() -> None:
     payload = load_stdin()
+    normalized = normalize(payload)
+    if normalized.harness == "copilot":
+        if not normalized.session_id or not normalized.tool_name:
+            sys.exit(0)
+        sidecar_path = resolve_sidecar()
+        sidecar = load_sidecar(sidecar_path)
+        sidecar["version"] = SIDECAR_VERSION
+        record_copilot_tool_call(
+            sidecar, normalized, datetime.now(timezone.utc).isoformat()
+        )
+        _write_sidecar(sidecar_path, sidecar)
+        return
+
     session_id = payload.get("session_id") or payload.get("sessionId") or ""
     transcript_path = payload.get("transcript_path") or payload.get("transcriptPath") or ""
     cwd = payload.get("cwd") or os.getcwd()
@@ -273,13 +349,7 @@ def main() -> None:
     sidecar["version"] = SIDECAR_VERSION
     sidecar["sessions"][session_id] = session  # Overwrite: idempotent.
 
-    try:
-        sidecar_path.parent.mkdir(parents=True, exist_ok=True)
-        with sidecar_path.open("w", encoding="utf-8") as f:
-            json.dump(sidecar, f, indent=2)
-    except OSError as e:
-        logger.warning("Failed to write sidecar %s: %s", sidecar_path, e)
-        sys.exit(0)
+    _write_sidecar(sidecar_path, sidecar)
 
 
 if __name__ == "__main__":

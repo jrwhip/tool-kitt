@@ -1,6 +1,6 @@
 packs:
   _core:
-    description: "Foundation tools: mental models, debugging, todo management, planning"
+    description: "Foundation tools: project setup, kitt.yml and AGENTS.md, requirements, handoffs, skill capture, cross-harness authoring notes, hooks for Claude Code and Copilot CLI, and the MCP server"
     always_installed: true
 
   crew:
@@ -19,31 +19,23 @@ packs:
     description: "Turbo JAM static sites: plain HTML, CSS, and ES modules with Hotwire Turbo, Playwright page tests, optional Sveltia CMS whose one dependency-free deploy script is the only build step"
     tags: [frontend, html, turbo, static]
 
-  auditors:
-    description: "Skill, command, and subagent quality auditors"
-    tags: [meta, quality]
-
-  meta-authoring:
-    description: "Tools for creating new commands, skills, agents, and hooks, plus capturing hard-won knowledge as reusable skills"
-    tags: [meta, authoring]
-
 profiles:
   angular-team:
     description: "Standard setup for Angular teams"
-    packs: [crew, angular, auditors]
+    packs: [crew, angular]
 
   python-ai:
     description: "Python AI/ML services with FastAPI, Bedrock, Vertex, and Pinecone"
-    packs: [crew, python, auditors]
+    packs: [crew, python]
 
   fullstack:
     description: "Angular front end + Python/FastAPI backend"
-    packs: [crew, angular, python, auditors]
+    packs: [crew, angular, python]
 
   static-sites:
     description: "Turbo JAM static sites with Playwright page tests"
-    packs: [crew, turbo-jam, auditors]
+    packs: [crew, turbo-jam]
 
   everything:
     description: "All packs"
-    packs: [crew, angular, python, turbo-jam, auditors, meta-authoring]
+    packs: [crew, angular, python, turbo-jam]

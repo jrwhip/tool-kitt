@@ -1,7 +1,7 @@
 {
   "name": "kitt-crew",
   "description": "Universal four-role agent crew (scout, coder, tester, auditor): one REQ per run, API contract declared up front (OpenAPI, GraphQL, or none), spec-files-as-authority, coverage-gated. For any disciplined dev project (net-new, ongoing iteration, blocker fix, or frontend handoff).",
-  "version": "1.0.0-dev.9",
+  "version": "1.0.0-dev.11",
   "author": {
     "name": "Jared Whipple"
   },
@@ -10,5 +10,17 @@
     "crew",
     "workflow",
     "audit"
-  ]
+  ],
+  "metadata": {
+    "kitt": {
+      "provides": [],
+      "consumes": [
+        "crew-setup",
+        "git-guard-registration",
+        "project-setup",
+        "prompt-log-registration",
+        "requirements-format"
+      ]
+    }
+  }
 }

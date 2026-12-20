@@ -1,21 +1,15 @@
 # Skill usage telemetry
 
-What gets counted, where the numbers live, and (most load-bearing) what a zero means.
+KITT no longer counts skill use itself. On 2026-12-08 the Claude Code skill-usage hook, its registration command, the `skill_usage_report` and `pin_skill` MCP tools, the `kitt skill-usage` CLI and the sidecar module behind them were retired (see `catalog/artifacts.yaml`, role `skill-usage-telemetry` in `catalog/roles.yaml`).
 
-## What it is
+## Claude Code: `/skill-doctor`
 
-A sidecar JSON file, keyed by skill name, holding invocation counts and lifecycle labels (`active` / `stale` / `archived`) with a `pinned` opt-out. Writes are atomic and best-effort: a telemetry failure must never fail the call site that triggered it. The design is ported from hermes-agent's `tools/skill_usage.py`; the divergences and their reasons are documented in the module docstring of `src/kitt/tools/_skill_usage.py`, which is the authoritative reference.
+Claude Code's built-in `/skill-doctor` (v2.1.252 and later) reports each skill's context cost and how often it is invoked, and flags skills that are never invoked. That covers what the kitt hook did, from data Claude Code already has, with nothing to register per project. KITT's extra lifecycle labels (`stale`, `archived`) and pinning did not justify a second counter.
 
-## Who writes it
+## Copilot CLI: no equivalent (pre-existing gap)
 
-Exactly one writer exists on the current surface: the **Claude Code skill-usage hook** (`catalog/_core/hooks/skill-usage-hook.py`, registered per project via `/kitt-configure-skill-usage-hook`). It observes native `Skill` invocations in sessions where it is registered and bumps the sidecar. The historical second writer, the `run_skill` MCP tool, was retired with the cross-CLI shim layer; nothing else counts anything.
+Copilot CLI has no built-in that counts skill invocations, and kitt never shipped one: the retired hook was Claude Code-only from the start. Copilot's `agentStop` hook and its `events.jsonl` transcript would make a counter buildable, but what a native skill invocation looks like in that transcript has never been verified on a real session, and a counter that silently returns zero is worse than a stated gap. Retiring the kitt hook therefore changes nothing on Copilot. The role registry states the gap: `skill-usage-telemetry` resolves to docs text on Copilot.
 
-## Who reads it
+## Reading usage numbers, wherever they come from
 
-- `skill_usage_report` (MCP tool) and `kitt skill-usage report` (CLI): counts and lifecycle labels per skill.
-- `pin_skill` (MCP tool): marks a skill exempt from staleness labeling.
-- Pack slimming: usage numbers are retirement evidence where they exist.
-
-## The coverage boundary, honestly
-
-**Zero means unobserved, not unused.** Counting happens only on Claude Code, only in projects where the hook is registered, and only for invocations the hook can see. Sessions without the hook, other CLIs, and skills read as plain files by an agent all register nothing. Any decision made on these numbers (retiring a skill, dropping a pack) must treat absence of data as absence of data. Lifecycle labels are labels: `archived` never moves or deletes a file; the operator acts on it, the module does not.
+**Zero means unobserved, not unused.** Counts cover only the sessions and harness that produced them. A skill read as a plain file by an agent, or used on Copilot, registers nothing. Any retirement decision made on usage numbers must treat absence of data as absence of data.

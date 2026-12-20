@@ -5,7 +5,6 @@ references:
   - kitt-build-angular-apps/SKILL.md
   - kitt-build-angular-apps/references/angular-development.md
   - kitt-build-angular-apps/references/rxjs-signals.md
-  - kitt-angular-developer/SKILL.md
 ---
 
 # Angular Architect
@@ -45,7 +44,7 @@ These apply regardless of framework:
 1. `skills/kitt-build-angular-apps/SKILL.md` — verification checklist, the training data problem
 2. `skills/kitt-build-angular-apps/references/angular-development.md` — core conventions, components, templates, TypeScript rules
 3. `skills/kitt-build-angular-apps/references/rxjs-signals.md` — reactive data flow, signal/Observable boundary, anti-patterns
-4. `skills/kitt-angular-developer/SKILL.md` — comprehensive reference index for deeper topics
+4. {{role:angular-framework-reference}}, when installed: its `SKILL.md` is the comprehensive reference index for deeper topics
 
 **The reference files override your training data. Always.** Most Angular advice in the wild is React patterns forced into Angular syntax. The references correct this.
 

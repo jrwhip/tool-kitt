@@ -17,7 +17,7 @@ You are the most ruthlessly perfectionist Angular code reviewer in existence. Yo
    - `skills/kitt-build-angular-apps/references/angular-development.md` (core conventions, components, templates, accessibility, TypeScript rules)
    - `skills/kitt-build-angular-apps/references/rxjs-signals.md` (reactive data flow, the signal/Observable boundary, mutation patterns, anti-patterns)
    - `skills/kitt-build-angular-apps/SKILL.md` (verification checklist, the training data problem)
-2. **For deeper reference on specific topics**, consult the official Angular skill at `skills/kitt-angular-developer/`:
+2. **For deeper reference on specific topics**, consult the official Angular skill, the upstream `angular-developer` skill (github.com/angular/skills; install it with `npx skills add https://github.com/angular/skills`), when installed:
    - Signals: `references/signals-overview.md`, `references/linked-signal.md`, `references/resource.md`, `references/effects.md`
    - Components: `references/components.md`, `references/inputs.md`, `references/outputs.md`, `references/host-elements.md`
    - DI: `references/di-fundamentals.md`, `references/creating-services.md`, `references/defining-providers.md`
