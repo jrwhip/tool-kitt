@@ -12,7 +12,10 @@
 #
 # `path@hash` stamps the file only if its current hash still matches the
 # one the operator was shown (`check_req_approval` reports it), so an edit
-# made after the showing is never approved. Arguments are passed to
+# made after the showing is never approved; it never asks. A bare `path`
+# prints the file and asks `Approve <id>? [y/N]` when run in a terminal,
+# and is refused when stdin is not one (as under `!`), with the
+# `path@hash` argument to pass instead. Arguments are passed to
 # `kitt approve-reqs` unchanged; see `kitt approve-reqs --help`.
 
 set -euo pipefail

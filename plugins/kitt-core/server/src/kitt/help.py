@@ -21,7 +21,7 @@ from .catalog import (
 HELP_TOPICS = {
     "overview": "What KITT is, and what it deliberately is not",
     "packs": "The seven catalog packs and the profiles over them",
-    "tools": "The 26 MCP tools, by group",
+    "tools": "The 27 MCP tools, by group",
     "cli": "The kitt command line surface",
     "learnings": "The learnings corpus, retrieval, and curation",
 }
@@ -84,7 +84,7 @@ def _help_overview(workspace: Path | None = None) -> str:
         "",
         "Two halves:",
         "",
-        "  MCP server   26 tools. Every one is deterministic work the model",
+        "  MCP server   27 tools. Every one is deterministic work the model",
         "               cannot do from context alone: reading and writing a",
         "               shared corpus, validating a contract against a",
         "               schema, scanning files, scoring routing fixtures.",
@@ -162,7 +162,7 @@ def _help_packs(workspace: Path | None = None) -> str:
 
 def _help_tools(workspace: Path | None = None) -> str:
     lines = [
-        "MCP TOOLS (26)",
+        "MCP TOOLS (27)",
         "",
         "LEARNINGS (5)",
         "",
@@ -175,7 +175,7 @@ def _help_tools(workspace: Path | None = None) -> str:
         "                          corpus (angular, fastapi, turbo-jam).",
         "  curate_learnings        Deduplicate and compact an existing corpus.",
         "",
-        "CREW SUBSTRATE (11)",
+        "CREW SUBSTRATE (12)",
         "",
         "  detect_stack            Scan a workspace and return detection JSON.",
         "  propose_kitt_yml        Turn detection JSON into a proposed kitt.yml.",
@@ -193,6 +193,8 @@ def _help_tools(workspace: Path | None = None) -> str:
         "  set_req_status          Record pending | in_progress | done |",
         "                          cancelled.",
         "  next_ready_req          Next REQ a backlog run should take.",
+        "  record_crew_stop        Write .kitt/crew-stop.json (blocked |",
+        "                          escalated | complete) for autorun.sh.",
         "",
         "  detect_stack feeds propose_kitt_yml and write_kitt_yml; both",
         "  require its output as `detection_json`.",
@@ -252,6 +254,9 @@ def _help_cli(workspace: Path | None = None) -> str:
         "  kitt help [topic]                This help.",
         "  kitt approve-reqs PATH[@HASH]... Print each REQ file and stamp",
         "                                   the operator's approval into it.",
+        "                                   A bare PATH asks y/N at a terminal",
+        "                                   and is refused without one;",
+        "                                   PATH@HASH stamps without asking.",
         "                                   Operator-only; no MCP tool writes",
         "                                   an approval.",
         "",

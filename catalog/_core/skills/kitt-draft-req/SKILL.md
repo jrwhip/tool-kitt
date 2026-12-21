@@ -79,7 +79,7 @@ Approval is the operator's alone, recorded from the terminal. Give the operator 
 If that directory does not exist (a direct install), locate the script with `find "${COPILOT_HOME:-$HOME/.copilot}/installed-plugins" -path '*kitt-core/scripts/approve-reqs.sh'` and put that path in the line instead.
 {{/harness}}
 
-The script prints each REQ and its current hash, stamps each file that still hashes to the value in its argument, and refuses one that changed since it was shown. After the operator runs it, call `check_req_approval` on each file again and report which are `approved`; one that is not was not stamped, so show it again and give a fresh line.
+The script prints each REQ and its current hash, stamps each file that still hashes to the value in its argument, and refuses one that changed since it was shown. An operator approving from their own terminal can pass a bare path instead: the script prints the file and asks `Approve <id>? [y/N]`, stamping only on `y`. A bare path is refused where stdin is not a terminal, as under `!`, so the line you give always carries the hash. After the operator runs it, call `check_req_approval` on each file again and report which are `approved`; one that is not was not stamped, so show it again and give a fresh line.
 
 Never run the script yourself and never write `approved:` into a file. Silence is not approval, and neither is approving a summary: a REQ the operator has not seen in full gets no line, and one the operator has not stamped is reviewed by the crew when its run starts. Approval applies to local REQ files only; a Jira issue has no frontmatter to stamp, so its review happens per run.
 </approval>

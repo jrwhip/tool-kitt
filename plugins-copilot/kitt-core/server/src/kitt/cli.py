@@ -228,11 +228,15 @@ def build_parser() -> argparse.ArgumentParser:
         parents=[common],
         help="Show requirement files and record the operator's approval of each",
         description=(
-            "Print each requirement file verbatim and its current hash, then "
-            "stamp `approved: sha256:<hex>` into its frontmatter. PATH@HASH "
-            "stamps only if the file still hashes to HASH; a bare PATH "
-            "approves the text just printed. Exits non-zero if any file "
-            "was not approved."
+            "Print each requirement file and its current hash, then stamp "
+            "`approved: sha256:<hex>` into its frontmatter. Control "
+            "characters other than newline and tab are printed as visible "
+            "escapes, with a warning naming the file. PATH@HASH stamps only "
+            "if the file still hashes to HASH, without asking. A bare PATH "
+            "asks `Approve <id>? [y/N]` and stamps the printed text only on "
+            "y or yes; when stdin is not a terminal a bare PATH is refused, "
+            "and the file is approved by passing PATH@HASH with the hash "
+            "printed. Exits non-zero if any file was not approved."
         ),
     )
     approve_parser.add_argument(
@@ -332,13 +336,65 @@ def _split_req_arg(arg: str) -> tuple[Path, str | None]:
     return Path(raw).expanduser().resolve(), expected
 
 
+# Bidirectional embeddings, overrides, and isolates: they reorder how the
+# text around them displays, so the printed text could read differently
+# from the bytes being stamped.
+_BIDI_CONTROLS = frozenset(chr(c) for c in (*range(0x202A, 0x202F), *range(0x2066, 0x206A)))
+
+
+def _escape_control(char: str) -> str:
+    """``char`` as a visible escape: ``\\r``, ``\\x1b``, ``\\u202e``."""
+    if char == "\r":
+        return "\\r"
+    code = ord(char)
+    return f"\\x{code:02x}" if code <= 0xFF else f"\\u{code:04x}"
+
+
+def _visible_text(text: str) -> tuple[str, bool]:
+    """``text`` with every control character but newline and tab escaped.
+
+    Covers the C0 and C1 controls, DEL, and the Unicode bidi controls. A
+    ``\\r`` directly before a ``\\n`` is a CRLF line ending and is kept as
+    written; a lone ``\\r`` is escaped. Returns the printable text and
+    whether anything was escaped.
+    """
+    out: list[str] = []
+    found = False
+    for i, char in enumerate(text):
+        code = ord(char)
+        line_ending = char == "\r" and text[i + 1 : i + 2] == "\n"
+        if (
+            char not in "\n\t"
+            and not line_ending
+            and (code < 0x20 or 0x7F <= code <= 0x9F or char in _BIDI_CONTROLS)
+        ):
+            out.append(_escape_control(char))
+            found = True
+        else:
+            out.append(char)
+    return "".join(out), found
+
+
+def _confirm(req_id: str) -> bool:
+    """Ask the operator at the terminal whether to approve ``req_id``."""
+    try:
+        answer = input(f"Approve {req_id}? [y/N] ")
+    except EOFError:
+        return False
+    return answer.strip().lower() in ("y", "yes")
+
+
 def _run_approve_reqs(args: argparse.Namespace) -> int:
     """Show each requirement in full, then stamp the text that was shown.
 
-    The hash printed is computed from the very text printed, and a bare
-    PATH passes that hash to :func:`~kitt.tools.crew_reqs.approve_reqs`
-    as ``expected_hash``, so an edit landing between the showing and
-    the stamp is refused rather than approved.
+    The hash printed is computed from the same read of the file as the
+    text printed, and is the ``expected_hash`` passed to
+    :func:`~kitt.tools.crew_reqs.approve_reqs`, so an edit landing
+    between the showing and the stamp is refused rather than approved.
+    Control characters are printed escaped, so what the operator reads
+    is every character being stamped. A bare PATH stamps only after the
+    operator answers yes at the terminal; with no terminal it is
+    refused, because nobody is there to have read it.
     """
     import json
 
@@ -357,10 +413,16 @@ def _run_approve_reqs(args: argparse.Namespace) -> int:
             results.append((f"error: {req.message}", False))
             continue
         current = crew_reqs.requirement_hash(req.frontmatter, req.body)
-        req_id = str(req.frontmatter.get("id") or path.stem)
+        req_id, _ = _visible_text(str(req.frontmatter.get("id") or path.stem))
 
+        shown, escaped = _visible_text(text)
         print(f"==> {path}")
-        print(text, end="" if text.endswith("\n") else "\n")
+        if escaped:
+            print(
+                f"warning: {path} contains control characters, shown below as escapes "
+                "such as \\r and \\x1b; the file holds the raw characters"
+            )
+        print(shown, end="" if shown.endswith("\n") else "\n")
         print(f"current hash: {current}")
         print()
 
@@ -378,12 +440,27 @@ def _run_approve_reqs(args: argparse.Namespace) -> int:
                 )
             continue
 
+        if given is None:
+            if not sys.stdin.isatty():
+                results.append(
+                    (
+                        f"error: requirement {path}: a bare PATH is confirmed at a "
+                        f"terminal, and stdin is not one; to approve the text "
+                        f"printed above, pass {path}@{current}",
+                        False,
+                    )
+                )
+                continue
+            if not _confirm(req_id):
+                results.append((f"error: {req_id} not approved; the file is unchanged", False))
+                continue
+
         outcome = json.loads(
             crew_reqs.approve_reqs([{"path": str(path), "expected_hash": expected}])
         )
         if outcome["approved"]:
             stamped = outcome["approved"][0]
-            results.append((f"approved {stamped['id']} {stamped['hash']}", True))
+            results.append((f"approved {req_id} {stamped['hash']}", True))
         else:
             results.extend((f"error: {message}", False) for message in outcome["errors"])
 

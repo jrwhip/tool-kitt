@@ -1,26 +1,33 @@
-"""Idempotent ``.gitignore`` maintenance for KITT-managed sidecar files.
+"""Idempotent ``.gitignore`` maintenance for KITT-managed files.
 
-The embeddings sidecar (``LEARNINGS.embeddings.npz``) is a machine-
-specific binary that must NOT land in source control: the file is
-~130KB to several MB of dense vectors keyed by the local embedding
-model's version, and committing it produces noisy diffs and merge
-conflicts on something every developer regenerates locally anyway.
+KITT writes two kinds of machine-local file into a project that must
+NOT land in source control:
 
-KITT generates the sidecar transparently whenever a search runs and
-the markdown corpus has changed. The operator should never have to
-think about it. This module makes sure the file is `.gitignore`-d
-without the operator having to know it exists.
+* The embeddings sidecar (``LEARNINGS.embeddings.npz``), a binary of
+  ~130KB to several MB of dense vectors keyed by the local embedding
+  model's version. Committing it produces noisy diffs and merge
+  conflicts on something every developer regenerates locally anyway.
+  KITT generates it transparently whenever a search runs and the
+  markdown corpus has changed.
+* The crew stop record (``.kitt/crew-stop.json``), which the crew
+  orchestrator writes when it stops for a person and ``autorun.sh``
+  reads to decide its exit. It describes one session on one machine.
 
-Idempotent: a fresh project gets a ``.gitignore`` with the entry; a
-project that already gitignores the file is a no-op; a project that
-already has a ``.gitignore`` for other reasons gets the entry
-appended under a labelled KITT section so the operator can see what
-KITT added and why.
+The operator should never have to think about either. This module
+makes sure each is ``.gitignore``-d without the operator having to
+know it exists.
 
-Failures here are logged at WARNING and swallowed. The auditor's
-append to LEARNINGS.md already succeeded; the gitignore not being
-updated is recoverable on the next call and not worth bubbling an
-error up to the caller.
+Idempotent: a fresh project gets a ``.gitignore`` holding a labelled
+KITT section with the entry; a project that already gitignores the
+file is a no-op; a project whose ``.gitignore`` already has the KITT
+section gets the entry added inside it; any other ``.gitignore`` gets
+the KITT section appended, so the operator can see what KITT added
+and why.
+
+Failures here are logged at WARNING and swallowed. The write that
+called this helper already succeeded; the gitignore not being updated
+is recoverable on the next call and not worth bubbling an error up to
+the caller.
 """
 
 from __future__ import annotations
@@ -33,10 +40,8 @@ from ._embeddings import EMBEDDINGS_SIDECAR_FILENAME
 
 logger = logging.getLogger(LOGGER_NAME)
 
-# Section header used when KITT creates a new ``.gitignore`` or appends
-# entries to an existing one. Matched on read to detect whether a
-# previous KITT run already wrote the section, so the second call is
-# a no-op rather than a duplicate append.
+# Section markers around the entries KITT writes. Matched on read, so a
+# later entry joins the existing section rather than starting a second.
 _KITT_GITIGNORE_HEADER = "# KITT (do not edit between markers)"
 _KITT_GITIGNORE_FOOTER = "# /KITT"
 
@@ -61,6 +66,74 @@ def _gitignore_has_entry(text: str, entry: str) -> bool:
     return False
 
 
+def _with_entry(existing: str, entry: str) -> str:
+    """``existing`` with ``entry`` inside the KITT section, adding the section if absent."""
+    lines = existing.splitlines(keepends=True)
+    stripped = [line.strip() for line in lines]
+    if _KITT_GITIGNORE_HEADER in stripped:
+        start = stripped.index(_KITT_GITIGNORE_HEADER)
+        if _KITT_GITIGNORE_FOOTER in stripped[start:]:
+            footer = stripped.index(_KITT_GITIGNORE_FOOTER, start)
+            return "".join(lines[:footer]) + f"{entry}\n" + "".join(lines[footer:])
+
+    section = f"{_KITT_GITIGNORE_HEADER}\n{entry}\n{_KITT_GITIGNORE_FOOTER}\n"
+    if not existing:
+        return section
+    # Leading blank line so the section sits visibly apart from the
+    # operator's content.
+    if not existing.endswith("\n"):
+        existing += "\n"
+    return existing + "\n" + section
+
+
+def ensure_gitignored(workspace: Path, entry: str) -> None:
+    """Make sure ``<workspace>/.gitignore`` lists ``entry``.
+
+    - If ``<workspace>/.gitignore`` does not exist, create it with a
+      KITT-labelled section containing the entry.
+    - If the file already lists the entry (literal line), no-op.
+    - If the file has the KITT section, add the entry inside it.
+    - Otherwise append the KITT-labelled section.
+
+    All filesystem errors are logged at WARNING and swallowed.
+    """
+    gitignore = workspace / ".gitignore"
+
+    try:
+        existing = gitignore.read_text(encoding="utf-8") if gitignore.exists() else ""
+    except OSError as e:
+        logger.warning(
+            "Cannot read %s to check for the `%s` entry (%s); skipping "
+            ".gitignore update. The file may end up tracked by git if the "
+            "operator commits without noticing.",
+            gitignore,
+            entry,
+            e,
+        )
+        return
+
+    if _gitignore_has_entry(existing, entry):
+        return
+
+    try:
+        gitignore.write_text(_with_entry(existing, entry), encoding="utf-8")
+    except OSError as e:
+        logger.warning(
+            "Cannot write %s to add the `%s` entry (%s); the file may end "
+            "up tracked by git if the operator commits without noticing.",
+            gitignore,
+            entry,
+            e,
+        )
+        return
+
+    logger.info(
+        "Added `%s` to %s. The file is machine-specific and should not be committed.",
+        entry,
+        gitignore,
+    )
+
+
 def ensure_sidecar_gitignored(workspace: Path) -> None:
     """Make sure the workspace's ``.gitignore`` lists the embeddings sidecar.
 
@@ -70,66 +143,5 @@ def ensure_sidecar_gitignored(workspace: Path) -> None:
     workspace's LEARNINGS.md. Outside-workspace mode skips this
     helper entirely because there is no project repo to gitignore in
     (the global LEARNINGS.md and sidecar live under ``~/.kitt/``).
-
-    Behavior:
-    - If ``<workspace>/.gitignore`` does not exist, create it with a
-      KITT-labelled section containing the sidecar entry.
-    - If the file exists but does not list the sidecar, append the
-      KITT-labelled section.
-    - If the file already lists the sidecar (literal entry), no-op.
-
-    All filesystem errors are logged at WARNING and swallowed.
     """
-    gitignore = workspace / ".gitignore"
-    entry = EMBEDDINGS_SIDECAR_FILENAME
-
-    try:
-        existing = gitignore.read_text(encoding="utf-8") if gitignore.exists() else ""
-    except OSError as e:
-        logger.warning(
-            "Cannot read %s to check for embeddings-sidecar entry (%s); "
-            "skipping .gitignore update. The sidecar may end up tracked "
-            "by git if the operator commits without noticing.",
-            gitignore,
-            e,
-        )
-        return
-
-    if _gitignore_has_entry(existing, entry):
-        return
-
-    section = (
-        f"{_KITT_GITIGNORE_HEADER}\n"
-        f"{entry}\n"
-        f"{_KITT_GITIGNORE_FOOTER}\n"
-    )
-
-    if existing:
-        # File exists; append the KITT section with a leading blank
-        # line so it sits visibly apart from the operator's content.
-        new_text = existing
-        if not new_text.endswith("\n"):
-            new_text += "\n"
-        new_text += "\n" + section
-    else:
-        # Fresh ``.gitignore``; the KITT section is the entire file.
-        new_text = section
-
-    try:
-        gitignore.write_text(new_text, encoding="utf-8")
-    except OSError as e:
-        logger.warning(
-            "Cannot write %s to add embeddings-sidecar entry (%s); the "
-            "sidecar may end up tracked by git if the operator commits "
-            "without noticing.",
-            gitignore,
-            e,
-        )
-        return
-
-    logger.info(
-        "Added `%s` to %s. The embeddings sidecar is machine-specific "
-        "and should not be committed.",
-        entry,
-        gitignore,
-    )
+    ensure_gitignored(workspace, EMBEDDINGS_SIDECAR_FILENAME)

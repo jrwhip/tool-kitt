@@ -3,9 +3,10 @@
 #
 # Unattended-run loop for long AI CLI sessions. Detects rate-limit exits,
 # waits for the reset window, and resumes automatically. Stops and notifies
-# when the CLI is asking for human input, when the crew escalates to a person,
-# when the auditor blocks a gate, or when a backlog run finishes. Otherwise
-# exits with an informative code for supervised review.
+# when the crew records a stop (a BLOCKED audit, an escalation to a person,
+# or a finished backlog), when the auditor's BLOCKED verdict appears in the
+# output, or when the CLI is asking for human input. Otherwise exits with an
+# informative code for supervised review.
 #
 # Primary use case: long-running migration crews (legacy-migration pack's
 # scout to coder to tester to auditor loop, or any other multi-hour agent
@@ -39,8 +40,8 @@
 # Optional environment variables (output matching)
 # ------------------------------------------------------------------------------
 #   RATE_LIMIT_PATTERN  Extended regex applied to the last 100 lines of
-#                       SESSION_OUTPUT to detect rate-limit exits. Defaults match Claude
-#                       Code's phrasing.
+#                       SESSION_OUTPUT to detect rate-limit exits. Defaults
+#                       match Claude Code's phrasing.
 #                       Default: "You've hit your limit|resets [0-9]+[ap]m"
 #
 #   RESET_TIME_PATTERN  Extended regex matching the reset-time token itself.
@@ -54,60 +55,14 @@
 #                       takes precedence.
 #                       Default matches Claude Code's common question phrases.
 #
-#   The four crew patterns below are matched line by line against the whole
-#   of SESSION_OUTPUT, case-sensitively, with carriage returns stripped first.
-#   Each default is anchored to the start of the line and takes an optional
-#   "## " heading marker, so the marker line matches whether or not the CLI
-#   renders the heading, and prose that mentions a marker mid-sentence never
-#   matches.
-#
-#   VERDICT_LINE_PATTERN Extended regex selecting audit verdict lines. Only
-#                       the last matching line, the latest verdict, is tested
-#                       against BLOCKED_PATTERN, so a BLOCKED audit followed
-#                       by an UNBLOCKED re-audit does not stop the loop, and
-#                       prose after a BLOCKED heading does not hide it. The
-#                       default matches the crew auditor's verdict heading
-#                       ("## PR Readiness Verdict: <BLOCKED | UNBLOCKED>")
-#                       as a whole line.
-#                       Default: "^(## )?PR Readiness Verdict: *(UN)?BLOCKED *$"
-#
-#   BLOCKED_PATTERN     Extended regex applied to the latest verdict line to
-#                       detect a BLOCKED audit verdict before resuming. On
-#                       match the script exits 3 instead of resuming, so the
-#                       loop never plows past a gate the auditor closed. The
-#                       default matches a BLOCKED verdict without matching
-#                       UNBLOCKED. Checked before ESCALATION_PATTERN, so a
-#                       BLOCKED verdict under operator triage, which the
-#                       orchestrator follows with an escalation line, exits 3.
-#                       Skipped when BLOCKED_STOPS is false.
-#                       Default: "Verdict: *BLOCKED *$"
-#
-#   ESCALATION_PATTERN  Extended regex detecting the crew orchestrator
-#                       stopping for a person
-#                       ("## Crew Escalation: <REQ-ID or backlog> — <reason>").
-#                       On match the script exits 4.
-#                       Default: "^(## )?Crew Escalation:"
-#
-#   COMPLETE_PATTERN    Extended regex detecting the end of a backlog run. On
-#                       match the script exits 5 instead of resuming into a
-#                       finished backlog. Checked before the verdict, so a
-#                       finished backlog exits 5 even with a BLOCKED verdict
-#                       earlier in the session.
-#                       Default: "^(## )?Crew Backlog Complete"
-#
-# ------------------------------------------------------------------------------
-# Optional environment variables (gate behavior)
-# ------------------------------------------------------------------------------
-#   BLOCKED_STOPS   Whether a BLOCKED_PATTERN match stops the loop (exit 3).
-#                   Set to "false" for projects with
-#                   crew.gates.blocker_triage: orchestrator in kitt.yml: there
-#                   a BLOCKED verdict is routed to fixing agents and the
-#                   session keeps working, so the escalation line is the stop
-#                   signal. Any value other than "false" keeps the check on.
-#                   Leaving it "true" on an orchestrator-triage project only
-#                   stops early, which is safe; setting it "false" on any
-#                   other project would resume past a closed gate.
-#                   Default: "true"
+#   BLOCKED_PATTERN     Extended regex applied to the last 100 lines of
+#                       SESSION_OUTPUT to detect a BLOCKED audit verdict before
+#                       resuming. On match the script exits 3 instead of
+#                       resuming, so the loop never plows past a gate the
+#                       auditor closed. The default matches the crew auditor's
+#                       verdict line ("## PR Readiness Verdict: BLOCKED")
+#                       without matching UNBLOCKED.
+#                       Default: "PR Readiness Verdict: *BLOCKED"
 #
 # ------------------------------------------------------------------------------
 # Optional environment variables (paths)
@@ -119,14 +74,22 @@
 #                   Default: $SCRIPT_DIR/autorun_YYYYMMDD.log
 #
 #   SESSION_OUTPUT  File that captures the output of the most recent session,
-#                   used by every output-matching check. The rate-limit and
-#                   needs-input checks read its last 100 and 50 lines; the
-#                   crew marker checks read all of it.
+#                   used by the output-matching checks (BLOCKED verdict, rate
+#                   limit, needs input).
 #                   Default: $SCRIPT_DIR/.last_session_output.txt
 #
+#   CREW_STOP_FILE  The crew's stop record. The crew orchestrator writes it
+#                   (the record_crew_stop tool) when it stops for a person or
+#                   finishes a backlog, as JSON whose "state" is blocked,
+#                   escalated, or complete. The script deletes it before each
+#                   session, so only a stop recorded in that session counts.
+#                   Override it only for an orchestrator that records its
+#                   stops elsewhere.
+#                   Default: $WORK_DIR/.kitt/crew-stop.json
+#
 #   PROMPT_LOG      Optional prompt log file to append lifecycle entries to
-#                   (session resume, rate-limit, paused-for-input,
-#                   escalation, etc).
+#                   (session resume, rate-limit, paused-for-input, crew stop,
+#                   etc).
 #                   When unset or empty, lifecycle logging is skipped.
 #                   Default: empty (disabled). Set to
 #                   "$WORK_DIR/PROMPT_LOG.md" to integrate with the
@@ -146,18 +109,20 @@
 #       something the heuristics didn't classify)
 #   2   CLI explicitly asked for human input; autorun paused, review
 #       the session output and respond manually
-#   3   Audit gate BLOCKED; the latest verdict line matched BLOCKED_PATTERN,
-#       so autorun stopped instead of resuming past the auditor's verdict
-#       (only while BLOCKED_STOPS is on)
-#   4   Crew escalation; session output matched ESCALATION_PATTERN, so the
-#       orchestrator stopped for a person. Read the escalation line's reason
-#   5   Backlog complete; session output matched COMPLETE_PATTERN
+#   3   Audit gate BLOCKED; the crew recorded state "blocked", or session
+#       output matched BLOCKED_PATTERN, so autorun stopped instead of
+#       resuming past the auditor's verdict
+#   4   Crew escalation; the crew recorded state "escalated", so the
+#       orchestrator stopped for a person. Read the reason in CREW_STOP_FILE
+#       or on the "## Crew Escalation:" line. A stop record whose state is
+#       unreadable or unknown also exits 4
+#   5   Backlog complete; the crew recorded state "complete"
 #   64  Usage error (WORK_DIR missing or not a directory)
 #
 # After each session the checks run in this order, and the first that applies
-# decides the exit: Ctrl+C (0), backlog complete (5), BLOCKED verdict (3, only
-# while BLOCKED_STOPS is on), escalation (4), rate limit (wait and resume),
-# needs input (2), otherwise unclear (1).
+# decides the exit: Ctrl+C (0), the crew stop record (3, 4, or 5), BLOCKED
+# verdict in the output (3), rate limit (wait and resume), needs input (2),
+# otherwise unclear (1).
 #
 # ------------------------------------------------------------------------------
 # Usage
@@ -175,10 +140,10 @@
 #   RATE_LIMIT_PATTERN="rate limit hit|try again in" \
 #   ./autorun.sh
 #
-# Backlog run on a project with crew.gates.blocker_triage: orchestrator:
-#   WORK_DIR=/path/to/project \
-#   BLOCKED_STOPS=false \
-#   ./autorun.sh
+# Backlog run: start the crew on the backlog in a session launched in the
+# project, answer its intake, then run the line below. It exits on the stop
+# the crew records (3, 4, or 5):
+#   WORK_DIR=/path/to/project ./autorun.sh
 #
 # ------------------------------------------------------------------------------
 
@@ -219,11 +184,8 @@ DEFAULT_RATE_LIMIT_PATTERN="You've hit your limit|resets [0-9]+[ap]m"
 RATE_LIMIT_PATTERN="${RATE_LIMIT_PATTERN:-$DEFAULT_RATE_LIMIT_PATTERN}"
 RESET_TIME_PATTERN="${RESET_TIME_PATTERN:-[0-9]+[ap]m}"
 NEEDS_INPUT_PATTERN="${NEEDS_INPUT_PATTERN:-(what would you like|do you want me to|should I |how would you like|want me to proceed|shall I |please (clarify|provide|confirm|let me know)|which option|waiting for your|need your input)}"
-VERDICT_LINE_PATTERN="${VERDICT_LINE_PATTERN:-^(## )?PR Readiness Verdict: *(UN)?BLOCKED *\$}"
-BLOCKED_PATTERN="${BLOCKED_PATTERN:-Verdict: *BLOCKED *\$}"
-ESCALATION_PATTERN="${ESCALATION_PATTERN:-^(## )?Crew Escalation:}"
-COMPLETE_PATTERN="${COMPLETE_PATTERN:-^(## )?Crew Backlog Complete}"
-BLOCKED_STOPS="${BLOCKED_STOPS:-true}"
+BLOCKED_PATTERN="${BLOCKED_PATTERN:-PR Readiness Verdict: *BLOCKED}"
+CREW_STOP_FILE="${CREW_STOP_FILE:-$WORK_DIR/.kitt/crew-stop.json}"
 
 cd "$WORK_DIR" || { echo "Failed to cd to $WORK_DIR" >&2; exit 1; }
 
@@ -242,7 +204,7 @@ log "Prompt Log:        ${PROMPT_LOG:-(disabled)}"
 log "CLI Resume Cmd:    $CLI_RESUME_CMD"
 log "Resume Message:    \"$RESUME_MESSAGE\""
 log "Fallback Wait:     ${WAIT_TIME}s"
-log "Blocked Stops:     $BLOCKED_STOPS"
+log "Crew Stop File:    $CREW_STOP_FILE"
 log "======================================"
 
 # Detect rate limit from the last session's output
@@ -294,28 +256,23 @@ calculate_wait_time() {
     echo $WAIT_TIME  # fallback
 }
 
-# The whole of the last session's output with carriage returns removed, so a
-# CRLF line still meets a pattern anchored with `$`.
-session_lines() {
-    tr -d '\r' 2>/dev/null < "$SESSION_OUTPUT"
+# The "state" value of the crew stop record, or nothing when the file has no
+# readable lowercase state. grep and sed, not jq, so the script needs nothing
+# beyond a POSIX userland.
+crew_stop_state() {
+    grep -o '"state": *"[a-z]*"' "$CREW_STOP_FILE" 2>/dev/null | head -1 | sed 's/.*"\([a-z]*\)"$/\1/'
 }
 
-# Case-sensitive match of an extended regex against every line of the last
-# session's output. The crew's marker lines are fixed-case, and the default
-# patterns are anchored to the start of the line, so prose that mentions a
-# marker does not match. grep reads all its input (no -q): an early exit
-# would leave tr to die of SIGPIPE, and pipefail would report the match as a
-# failure.
-output_matches() {
-    session_lines | grep -E "$1" >/dev/null
-}
-
-# Whether the latest audit verdict in the last session's output is BLOCKED:
-# the last line matching VERDICT_LINE_PATTERN, tested against
-# BLOCKED_PATTERN. Earlier verdicts were superseded by a re-audit.
-latest_verdict_blocked() {
-    local verdict=$(session_lines | grep -E "$VERDICT_LINE_PATTERN" | tail -1)
-    [ -n "$verdict" ] && printf '%s\n' "$verdict" | grep -E "$BLOCKED_PATTERN" >/dev/null
+# Detect a BLOCKED audit verdict in the last session's output. Resuming past
+# a closed gate would let the loop keep working on a PR the auditor rejected.
+# Case-sensitive on purpose: the verdict token is uppercase, and a loose match
+# would trip on prose that merely mentions being blocked.
+check_blocked() {
+    local last_lines=$(tail -100 "$SESSION_OUTPUT" 2>/dev/null)
+    if echo "$last_lines" | grep -qE "$BLOCKED_PATTERN"; then
+        return 0
+    fi
+    return 1
 }
 
 # Detect explicit requests for human input. Rate-limit exits are excluded
@@ -373,8 +330,10 @@ while true; do
         update_prompt_log "Session resumed after rate limit reset" $SESSION_COUNT
     fi
 
-    # Clear previous session output
+    # Clear previous session output, and any stop the crew recorded in an
+    # earlier session, so only this session's record decides the exit
     > "$SESSION_OUTPUT"
+    rm -f "$CREW_STOP_FILE"
 
     # Pipe the resume message on stdin so the CLI continues working
     # autonomously after resume. The default CLI_RESUME_CMD uses -y to
@@ -391,34 +350,45 @@ while true; do
         exit 0
     fi
 
-    # Backlog finished; nothing left to resume into. Checked before the
-    # verdict: a finished run is over whatever an earlier audit said.
-    if output_matches "$COMPLETE_PATTERN"; then
-        log "COMPLETE: session output matched COMPLETE_PATTERN (\"$COMPLETE_PATTERN\")."
-        notify "Crew backlog complete."
-        exit 5
+    # The crew recorded why it stopped; never resume past a recorded stop.
+    # A record without a known state still means the crew stopped, so it
+    # fails closed as an escalation: a person looks.
+    if [ -e "$CREW_STOP_FILE" ]; then
+        CREW_STOP_STATE=$(crew_stop_state)
+        case "$CREW_STOP_STATE" in
+            blocked)
+                log "BLOCKED: the crew recorded a BLOCKED audit in $CREW_STOP_FILE."
+                log "The audit gate is closed. Resolve the blockers, then resume manually."
+                update_prompt_log "Crew recorded a BLOCKED audit, autorun stopped" $SESSION_COUNT
+                notify "Audit gate BLOCKED. Autorun stopped."
+                exit 3
+                ;;
+            complete)
+                log "COMPLETE: the crew recorded the backlog complete in $CREW_STOP_FILE."
+                update_prompt_log "Crew recorded the backlog complete, autorun stopped" $SESSION_COUNT
+                notify "Crew backlog complete."
+                exit 5
+                ;;
+            escalated)
+                log "ESCALATED: the crew recorded an escalation in $CREW_STOP_FILE."
+                ;;
+            *)
+                log "ESCALATED: $CREW_STOP_FILE has no known state (\"$CREW_STOP_STATE\"); treating it as an escalation."
+                ;;
+        esac
+        log "The crew stopped for a person. Read the reason in $CREW_STOP_FILE, then resume manually."
+        update_prompt_log "Crew escalation recorded, autorun stopped" $SESSION_COUNT
+        notify "Crew escalated. Autorun stopped."
+        exit 4
     fi
 
-    # BLOCKED latest audit verdict means stop; never resume past a closed
-    # gate. Checked before the escalation line, which the orchestrator also
-    # prints when it stops for operator triage, so a BLOCKED stop reads as
-    # exit 3. Under orchestrator triage (BLOCKED_STOPS=false) the verdict is
-    # routed, not final, so the check is skipped.
-    if [ "$BLOCKED_STOPS" != "false" ] && latest_verdict_blocked; then
-        log "BLOCKED: latest verdict matched BLOCKED_PATTERN (\"$BLOCKED_PATTERN\")."
+    # BLOCKED audit verdict means stop; never resume past a closed gate
+    if check_blocked; then
+        log "BLOCKED: session output matched BLOCKED_PATTERN (\"$BLOCKED_PATTERN\")."
         log "The audit gate is closed. Resolve the blockers, then resume manually."
         update_prompt_log "BLOCKED audit verdict detected, autorun stopped" $SESSION_COUNT
         notify "Audit gate BLOCKED. Autorun stopped."
         exit 3
-    fi
-
-    # Crew escalation means a person is needed
-    if output_matches "$ESCALATION_PATTERN"; then
-        log "ESCALATED: session output matched ESCALATION_PATTERN (\"$ESCALATION_PATTERN\")."
-        log "The crew stopped for a person. Read the escalation reason, then resume manually."
-        update_prompt_log "Crew escalation detected, autorun stopped" $SESSION_COUNT
-        notify "Crew escalated. Autorun stopped."
-        exit 4
     fi
 
     # Rate limit means wait and loop

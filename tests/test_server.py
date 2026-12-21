@@ -43,6 +43,7 @@ EXPECTED_TOOLS = [
     "list_pack_templates",
     "next_ready_req",
     "propose_kitt_yml",
+    "record_crew_stop",
     "resolve_crew_models",
     "scan_skill_directory",
     "seed_learnings",

@@ -1,4 +1,4 @@
-"""Tests for requirement approval, status, and backlog order.
+"""Tests for requirement approval, status, backlog order, and crew stop records.
 
 These pin the contract the crew orchestrator relies on when the
 project pre-approves requirements:
@@ -6,17 +6,18 @@ project pre-approves requirements:
 * An approval stamp covers the whole requirement except its
   ``status`` and ``approved`` fields: a status change keeps it, an edit
   to the frontmatter or the body voids it, and editor whitespace noise
-  does not.
+  does not. The hash is the same in every process, sets included.
 * ``approve_reqs`` stamps only a file that still hashes to the value
   shown to the operator, and a failure on one file never stops the
   rest of the batch.
 * Writing a field replaces its whole value, continuation lines
-  included, and keeps every other frontmatter line as written,
-  comments included, in the file's own line endings byte for byte. A
-  write lands only when the rewritten frontmatter reads back with the
-  new value and every other field unchanged; a flow-style or
-  duplicate-key layout, or frontmatter that is not a mapping, leaves
-  the file byte-identical. A write the filesystem refuses is an error,
+  included, whether its key is written plain or quoted, and keeps every
+  other frontmatter line as written, comments included, in the file's
+  own line endings byte for byte. A write lands only when the rewritten
+  frontmatter reads back with the new value and every other field
+  unchanged; a flow-style or duplicate-key layout, a key the line edit
+  does not recognize, or frontmatter that is not a mapping, leaves the
+  file byte-identical. A write the filesystem refuses is an error,
   never an exception.
 * ``next_ready_req`` takes the lowest-priority pending requirement
   whose dependencies are done, and under ``pre_approved`` only one
@@ -25,17 +26,22 @@ project pre-approves requirements:
   requirement except ``README.md`` and ``_``-prefixed files, which are
   listed in ``ignored``; a requirement file that fails validation is
   listed in ``invalid`` under its filename stem and never taken.
-* A ``requirements`` or ``requirements.local`` section that is not a
-  mapping is an error.
+* A ``crew``, ``requirements``, or ``requirements.local`` section that
+  is present but not a mapping is an error.
 * ``crew.gates`` accepts only the documented values; anything else is
   an error and the attended default stands.
+* ``record_crew_stop`` writes ``.kitt/crew-stop.json`` in the launch
+  directory for each of the three states, gitignores it, and refuses a
+  relative or missing directory and an unknown state without writing.
 """
 
 from __future__ import annotations
 
 import json
 import os
+import subprocess
 import sys
+from datetime import datetime, timedelta
 from pathlib import Path
 
 import pytest
@@ -45,6 +51,7 @@ from kitt.tools.crew_reqs import (
     approve_reqs,
     check_req_approval,
     next_ready_req,
+    record_crew_stop,
     requirement_hash,
     set_req_status,
 )
@@ -167,6 +174,32 @@ class TestApproval:
             {"meta": {"b": "c", "1": "a"}}, ""
         )
 
+    def test_a_set_hashes_the_same_in_every_process(self, tmp_path):
+        path = tmp_path / "REQ-A-1.md"
+        path.write_text(
+            "---\nid: REQ-A-1\nstatus: pending\n"
+            "tags: !!set {auth, ui, api, billing, search, admin, reports, mobile}\n"
+            "---\n\nDo it.\n",
+            encoding="utf-8",
+        )
+        script = (
+            "import json, sys\n"
+            "from kitt.tools.crew_reqs import check_req_approval\n"
+            "print(json.loads(check_req_approval(sys.argv[1]))['hash'])\n"
+        )
+        digests = {
+            subprocess.run(
+                [sys.executable, "-c", script, str(path)],
+                capture_output=True,
+                text=True,
+                check=True,
+                env={**os.environ, "PYTHONHASHSEED": seed},
+            ).stdout.strip()
+            for seed in ("0", "1", "2", "3")
+        }
+        assert len(digests) == 1
+        assert digests.pop().startswith("sha256:")
+
     def test_reapproval_replaces_the_stamp(self, tmp_path):
         path = _req(tmp_path / "requirements", "REQ-A-1")
         approve_reqs([_shown(path)])
@@ -275,6 +308,19 @@ class TestUnsafeRewrite:
         self._assert_refused(path, json.loads(set_req_status(str(path), "done")), original)
         self._assert_refused(path, json.loads(approve_reqs([_shown(path)])), original)
 
+    def test_a_present_key_the_line_edit_misses_is_refused_and_untouched(self, tmp_path):
+        """An explicit YAML key (``? status``) parses but has no ``status:`` line.
+
+        Appending ``status: done`` would leave two ``status`` keys that
+        read back as the new value, so only the refusal keeps the file
+        from carrying a duplicate.
+        """
+        path = _req(tmp_path / "requirements", "REQ-A-1")
+        _edit(path, "status: pending\n", "? status\n: pending\n")
+        assert json.loads(check_req_approval(str(path)))["ok"] is True
+        original = path.read_bytes()
+        self._assert_refused(path, json.loads(set_req_status(str(path), "done")), original)
+
 
 class TestSetStatus:
     def test_keeps_other_lines_and_comments(self, tmp_path):
@@ -303,6 +349,23 @@ class TestSetStatus:
         assert text.count("status:") == 1
         assert "status: done\ncomplexity: medium" in text
         assert "  pending" not in text
+
+    @pytest.mark.parametrize("key_line", ['"status": pending\n', "'status': pending\n"])
+    def test_replaces_a_quoted_key(self, tmp_path, key_line):
+        path = _req(tmp_path / "requirements", "REQ-A-1")
+        _edit(path, "status: pending\n", key_line)
+        assert json.loads(set_req_status(str(path), "done"))["ok"] is True
+        text = path.read_text(encoding="utf-8")
+        assert text.count("status") == 1
+        assert "status: done\ncomplexity: medium" in text
+
+    def test_restamps_a_quoted_approved_key(self, tmp_path):
+        path = _req(tmp_path / "requirements", "REQ-A-1")
+        _edit(path, "status: pending\n", "status: pending\n'approved': sha256:old\n")
+        assert json.loads(approve_reqs([_shown(path)]))["ok"] is True
+        text = path.read_text(encoding="utf-8")
+        assert text.count("approved") == 1
+        assert json.loads(check_req_approval(str(path)))["state"] == "approved"
 
     def test_keeps_crlf_line_endings(self, tmp_path):
         path = _req(tmp_path / "requirements", "REQ-A-1")
@@ -611,6 +674,19 @@ class TestNextReadyReq:
         assert result["next"] is None
         assert "must be a mapping" in result["errors"][0]
 
+    @pytest.mark.parametrize("crew", ["[]", '""', "0", "false"])
+    def test_non_mapping_crew_section_is_an_error(self, tmp_path, crew):
+        _req(tmp_path / "requirements", "REQ-A-1")
+        result = json.loads(next_ready_req(str(_kitt_yml(tmp_path, f"crew: {crew}\n"))))
+        assert result["ok"] is False
+        assert "kitt.yml `crew` must be a mapping" in result["errors"]
+
+    def test_empty_crew_section_is_the_default(self, tmp_path):
+        _req(tmp_path / "requirements", "REQ-A-1")
+        result = json.loads(next_ready_req(str(_kitt_yml(tmp_path, "crew:\n"))))
+        assert result["ok"] is True
+        assert result["next"]["id"] == "REQ-A-1"
+
     def test_non_string_local_path_is_an_error(self, tmp_path):
         path = tmp_path / "kitt.yml"
         path.write_text(
@@ -645,3 +721,65 @@ class TestParseGates:
         errors: list[str] = []
         assert parse_gates({"gates": "off"}, errors) == DEFAULT_GATES
         assert errors
+
+
+class TestRecordCrewStop:
+    @pytest.mark.parametrize("state", ["blocked", "escalated", "complete"])
+    def test_writes_the_record_in_the_launch_directory(self, tmp_path, state):
+        before = datetime.now().astimezone()
+        result = json.loads(
+            record_crew_stop(str(tmp_path), state, "REQ-A-1", "acceptance criteria contradict")
+        )
+        target = tmp_path / ".kitt" / "crew-stop.json"
+        assert result == {"ok": True, "path": str(target), "errors": []}
+        record = json.loads(target.read_text(encoding="utf-8"))
+        assert set(record) == {"state", "req_id", "reason", "recorded_at"}
+        assert record["state"] == state
+        assert record["req_id"] == "REQ-A-1"
+        assert record["reason"] == "acceptance criteria contradict"
+        recorded_at = datetime.fromisoformat(record["recorded_at"])
+        assert recorded_at.utcoffset() == timedelta(0)
+        assert recorded_at >= before.replace(microsecond=0)
+
+    def test_the_record_matches_what_autorun_parses(self, tmp_path):
+        """autorun.sh reads the state with ``grep -o '"state": *"[a-z]*"'``."""
+        record_crew_stop(str(tmp_path), "complete")
+        text = (tmp_path / ".kitt" / "crew-stop.json").read_text(encoding="utf-8")
+        assert '"state": "complete"' in text
+
+    def test_replaces_an_earlier_record(self, tmp_path):
+        record_crew_stop(str(tmp_path), "escalated", "REQ-A-1", "first")
+        record_crew_stop(str(tmp_path), "complete")
+        record = json.loads((tmp_path / ".kitt" / "crew-stop.json").read_text(encoding="utf-8"))
+        assert record["state"] == "complete"
+        assert record["req_id"] == ""
+
+    def test_gitignores_the_record(self, tmp_path):
+        (tmp_path / ".gitignore").write_text("build/\n", encoding="utf-8")
+        record_crew_stop(str(tmp_path), "escalated")
+        record_crew_stop(str(tmp_path), "escalated")
+        text = (tmp_path / ".gitignore").read_text(encoding="utf-8")
+        assert text.startswith("build/\n")
+        assert [line for line in text.splitlines() if line == ".kitt/crew-stop.json"] == [
+            ".kitt/crew-stop.json"
+        ]
+
+    @pytest.mark.parametrize("state", ["BLOCKED", "done", "", "escalated "])
+    def test_unknown_state_is_an_error_and_writes_nothing(self, tmp_path, state):
+        result = json.loads(record_crew_stop(str(tmp_path), state))
+        assert result["ok"] is False
+        assert "state must be one of blocked, escalated, complete" in result["errors"][0]
+        assert not (tmp_path / ".kitt").exists()
+
+    def test_relative_directory_is_an_error(self, tmp_path, monkeypatch):
+        monkeypatch.chdir(tmp_path)
+        result = json.loads(record_crew_stop("project", "escalated"))
+        assert result["ok"] is False
+        assert "must be absolute" in result["errors"][0]
+        assert not (tmp_path / "project").exists()
+
+    def test_missing_directory_is_an_error(self, tmp_path):
+        result = json.loads(record_crew_stop(str(tmp_path / "absent"), "escalated"))
+        assert result["ok"] is False
+        assert "directory not found" in result["errors"][0]
+        assert not (tmp_path / "absent").exists()

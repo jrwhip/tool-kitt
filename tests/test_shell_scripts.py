@@ -18,21 +18,20 @@ b. **autorun.sh keeps its exit-status mechanism.** The pipeline's real
    ``PIPESTATUS`` because zsh spells that array differently and pipefail
    is spelled identically in both shells). Losing that line silently
    reverts EXIT_CODE to the last ``tee``'s always-zero status.
-c. **autorun.sh stops on the crew's marker lines, and only on them.** A
-   fake ``CLI_RESUME_CMD`` prints a canned session and the exit code is
-   asserted: the backlog-complete line exits 5 whatever verdict came
-   before it; a BLOCKED latest verdict exits 3 (ahead of the escalation
-   line that follows it under operator triage) unless
-   ``BLOCKED_STOPS=false``, and a BLOCKED verdict superseded by an
-   UNBLOCKED re-audit does not; an escalation line exits 4. Each marker
-   matches with or without its ``## `` heading marker and with a CRLF
-   ending, prose that mentions a marker mid-sentence matches none of
-   them, and the verdict is found anywhere in the session, however much
-   report follows it. Run under every available shell the script claims.
+c. **autorun.sh stops on the crew's stop record.** A fake
+   ``CLI_RESUME_CMD`` prints a canned session and may write
+   ``.kitt/crew-stop.json`` as the ``record_crew_stop`` tool does; the exit
+   code is asserted. A recorded ``blocked`` exits 3, ``escalated`` 4,
+   ``complete`` 5, and a record with no known state 4. A record left by an
+   earlier session is deleted before the session starts, so it decides
+   nothing. With no record the auditor's BLOCKED verdict in the output still
+   exits 3, and prose that mentions the escalation line does not exit 4.
+   Run under every available shell the script claims.
 """
 
 from __future__ import annotations
 
+import json
 import os
 import shutil
 import subprocess
@@ -81,21 +80,39 @@ def test_autorun_surfaces_the_pipeline_exit_status():
     assert "set -o pipefail" in AUTORUN.read_text(encoding="utf-8")
 
 
-ESCALATION_LINE = "## Crew Escalation: REQ-042 — acceptance criteria contradict the spec"
 BLOCKED_LINE = "## PR Readiness Verdict: BLOCKED"
-UNBLOCKED_LINE = "## PR Readiness Verdict: UNBLOCKED"
-COMPLETE_LINE = "## Crew Backlog Complete"
 
 AUTORUN_SHELLS = [shell for shell in ("bash", "zsh") if shutil.which(shell)]
 
 
+def stop_record(state: str) -> str:
+    """A stop record as ``record_crew_stop`` writes it."""
+    return json.dumps(
+        {
+            "state": state,
+            "req_id": "REQ-042",
+            "reason": "acceptance criteria contradict the spec",
+            "recorded_at": "2026-12-20T09:00:00+00:00",
+        },
+        indent=2,
+    )
+
+
 def run_autorun(
-    tmp_path: Path, shell: str, session: str, **env_overrides: str
+    tmp_path: Path,
+    shell: str,
+    session: str,
+    *,
+    record: str | None = None,
+    stale_record: str | None = None,
 ) -> subprocess.CompletedProcess[str]:
     """Run autorun.sh once against a fake CLI that prints ``session``.
 
-    ``osascript`` is stubbed on PATH so a match never raises a real macOS
-    notification during the test run.
+    With ``record`` the fake CLI also writes it to ``.kitt/crew-stop.json``
+    in its working directory, the session's launch directory. With
+    ``stale_record`` that file exists before autorun starts, as if left by
+    an earlier session. ``osascript`` is stubbed on PATH so a stop never
+    raises a real macOS notification during the test run.
     """
     work_dir = tmp_path / "work"
     work_dir.mkdir()
@@ -106,13 +123,20 @@ def run_autorun(
     osascript.chmod(0o755)
     session_file = tmp_path / "session.txt"
     session_file.write_bytes((session + "\n").encode("utf-8"))
+    command = f"cat '{session_file}'"
+    if record is not None:
+        record_file = tmp_path / "record.json"
+        record_file.write_text(record, encoding="utf-8")
+        command += f"; mkdir -p .kitt && cp '{record_file}' .kitt/crew-stop.json"
+    if stale_record is not None:
+        (work_dir / ".kitt").mkdir()
+        (work_dir / ".kitt" / "crew-stop.json").write_text(stale_record, encoding="utf-8")
 
     env = {
         "PATH": f"{fake_bin}{os.pathsep}{os.environ['PATH']}",
         "HOME": str(tmp_path),
         "WORK_DIR": str(work_dir),
-        "CLI_RESUME_CMD": f"cat '{session_file}'",
-        **env_overrides,
+        "CLI_RESUME_CMD": command,
     }
     return subprocess.run(
         [shell, str(AUTORUN)],
@@ -125,120 +149,44 @@ def run_autorun(
 
 
 @pytest.mark.parametrize("shell", AUTORUN_SHELLS)
-def test_autorun_exits_4_on_a_crew_escalation(tmp_path: Path, shell: str):
-    result = run_autorun(tmp_path, shell, f"working...\n{ESCALATION_LINE}")
+@pytest.mark.parametrize(
+    ("state", "code"),
+    [("blocked", 3), ("escalated", 4), ("complete", 5)],
+)
+def test_autorun_exits_on_the_recorded_crew_stop(tmp_path: Path, shell: str, state: str, code: int):
+    result = run_autorun(tmp_path, shell, "working...", record=stop_record(state))
+    assert result.returncode == code, result.stdout + result.stderr
+
+
+@pytest.mark.parametrize("shell", AUTORUN_SHELLS)
+@pytest.mark.parametrize(
+    "record",
+    [stop_record("paused"), stop_record("BLOCKED"), "not json at all", ""],
+    ids=["unknown-state", "uppercase-state", "garbage", "empty"],
+)
+def test_autorun_treats_an_unreadable_stop_record_as_an_escalation(
+    tmp_path: Path, shell: str, record: str
+):
+    result = run_autorun(tmp_path, shell, "working...", record=record)
     assert result.returncode == 4, result.stdout + result.stderr
 
 
 @pytest.mark.parametrize("shell", AUTORUN_SHELLS)
-@pytest.mark.parametrize(
-    ("line", "code"),
-    [(ESCALATION_LINE, 4), (BLOCKED_LINE, 3), (COMPLETE_LINE, 5)],
-    ids=["escalation", "blocked", "complete"],
-)
-def test_autorun_matches_a_marker_without_the_heading_marker(
-    tmp_path: Path, shell: str, line: str, code: int
-):
-    result = run_autorun(tmp_path, shell, line.removeprefix("## "))
-    assert result.returncode == code, result.stdout + result.stderr
-
-
-@pytest.mark.parametrize("shell", AUTORUN_SHELLS)
-@pytest.mark.parametrize(
-    ("line", "code"),
-    [(ESCALATION_LINE, 4), (BLOCKED_LINE, 3), (COMPLETE_LINE, 5)],
-    ids=["escalation", "blocked", "complete"],
-)
-def test_autorun_matches_a_marker_with_a_crlf_ending(
-    tmp_path: Path, shell: str, line: str, code: int
-):
-    result = run_autorun(tmp_path, shell, f"working...\r\n{line}\r")
-    assert result.returncode == code, result.stdout + result.stderr
-
-
-@pytest.mark.parametrize("shell", AUTORUN_SHELLS)
-@pytest.mark.parametrize(
-    "prose",
-    [
-        "The auditor ends with a PR Readiness Verdict: BLOCKED heading when a gate fails.",
-        "If the spec contradicts the REQ I print Crew Escalation: and stop.",
-        "Once every REQ is done I will print Crew Backlog Complete.",
-        "  ## PR Readiness Verdict: BLOCKED is the heading the auditor writes.",
-    ],
-    ids=["verdict", "escalation", "complete", "verdict-in-a-sentence"],
-)
-def test_autorun_ignores_prose_that_mentions_a_marker(tmp_path: Path, shell: str, prose: str):
-    """No marker line in the session: it falls through to "reason unclear"."""
-    result = run_autorun(tmp_path, shell, f"working...\n{prose}\ndone.")
+def test_autorun_deletes_a_stop_record_left_by_an_earlier_session(tmp_path: Path, shell: str):
+    """The session writes no record, so it falls through to "reason unclear"."""
+    result = run_autorun(tmp_path, shell, "working...", stale_record=stop_record("escalated"))
     assert result.returncode == 1, result.stdout + result.stderr
+    assert not (tmp_path / "work" / ".kitt" / "crew-stop.json").exists()
 
 
 @pytest.mark.parametrize("shell", AUTORUN_SHELLS)
-def test_autorun_blocked_verdict_outranks_an_escalation_by_default(tmp_path: Path, shell: str):
-    """Under operator triage the orchestrator escalates on BLOCKED; exit 3 says why."""
-    result = run_autorun(tmp_path, shell, f"{BLOCKED_LINE}\n{ESCALATION_LINE}")
+def test_autorun_exits_3_on_a_blocked_verdict_without_a_stop_record(tmp_path: Path, shell: str):
+    result = run_autorun(tmp_path, shell, f"working...\n{BLOCKED_LINE}\nfixing...")
     assert result.returncode == 3, result.stdout + result.stderr
 
 
 @pytest.mark.parametrize("shell", AUTORUN_SHELLS)
-def test_autorun_escalation_stops_a_routed_blocked_run(tmp_path: Path, shell: str):
-    result = run_autorun(
-        tmp_path, shell, f"{BLOCKED_LINE}\n{ESCALATION_LINE}", BLOCKED_STOPS="false"
-    )
-    assert result.returncode == 4, result.stdout + result.stderr
-
-
-@pytest.mark.parametrize("shell", AUTORUN_SHELLS)
-def test_autorun_exits_3_on_a_blocked_verdict_by_default(tmp_path: Path, shell: str):
-    result = run_autorun(tmp_path, shell, BLOCKED_LINE)
-    assert result.returncode == 3, result.stdout + result.stderr
-
-
-@pytest.mark.parametrize("shell", AUTORUN_SHELLS)
-def test_autorun_reads_only_the_latest_verdict(tmp_path: Path, shell: str):
-    """A BLOCKED audit superseded by an UNBLOCKED re-audit is not a stop."""
-    result = run_autorun(tmp_path, shell, f"{BLOCKED_LINE}\nfixing...\n{UNBLOCKED_LINE}")
-    assert result.returncode != 3, result.stdout + result.stderr
-
-
-@pytest.mark.parametrize("shell", AUTORUN_SHELLS)
-def test_autorun_prose_after_a_blocked_verdict_does_not_hide_it(tmp_path: Path, shell: str):
-    prose = "Once fixed, the re-audit writes PR Readiness Verdict: UNBLOCKED."
-    result = run_autorun(tmp_path, shell, f"{BLOCKED_LINE}\n{prose}")
-    assert result.returncode == 3, result.stdout + result.stderr
-
-
-@pytest.mark.parametrize("shell", AUTORUN_SHELLS)
-def test_autorun_finds_a_blocked_verdict_anywhere_in_the_session(tmp_path: Path, shell: str):
-    """A long report and a rate-limit message after the verdict still exit 3.
-
-    Were the verdict missed, the rate-limit branch would sleep for hours
-    and the run would time out.
-    """
-    report = "\n".join(f"- finding {n}: details" for n in range(150))
-    session = f"{BLOCKED_LINE}\n{report}\nYou've hit your limit · resets 3pm"
+def test_autorun_does_not_stop_on_escalation_text_without_a_stop_record(tmp_path: Path, shell: str):
+    session = "working...\n## Crew Escalation: REQ-042 — acceptance criteria contradict the spec"
     result = run_autorun(tmp_path, shell, session)
-    assert result.returncode == 3, result.stdout + result.stderr
-
-
-@pytest.mark.parametrize("shell", AUTORUN_SHELLS)
-def test_autorun_skips_the_blocked_check_when_blocked_stops_is_false(tmp_path: Path, shell: str):
-    """Under orchestrator triage a BLOCKED verdict is routed, not a stop.
-
-    With nothing else in the output the session falls through to the
-    "reason unclear" exit, which proves the BLOCKED branch did not fire.
-    """
-    result = run_autorun(tmp_path, shell, BLOCKED_LINE, BLOCKED_STOPS="false")
     assert result.returncode == 1, result.stdout + result.stderr
-
-
-@pytest.mark.parametrize("shell", AUTORUN_SHELLS)
-def test_autorun_exits_5_when_the_backlog_is_complete(tmp_path: Path, shell: str):
-    result = run_autorun(tmp_path, shell, f"REQ-007 merged\n{COMPLETE_LINE}")
-    assert result.returncode == 5, result.stdout + result.stderr
-
-
-@pytest.mark.parametrize("shell", AUTORUN_SHELLS)
-def test_autorun_backlog_complete_outranks_an_earlier_blocked_verdict(tmp_path: Path, shell: str):
-    result = run_autorun(tmp_path, shell, f"{BLOCKED_LINE}\nfixing...\n{COMPLETE_LINE}")
-    assert result.returncode == 5, result.stdout + result.stderr

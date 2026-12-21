@@ -15,7 +15,7 @@ scout  ->  coder  ->  tester  ->  auditor
 - **Models per role, resolved per REQ.** The defaults are in the `model:` frontmatter in `agents/` (scout **haiku**; coder, tester, auditor, evaluator, designer **sonnet**). The orchestrator never relies on them directly: it calls `mcp__kitt__resolve_crew_models` (see `<model_resolution>`) and passes the returned model for each role as the `model` argument of that role's dispatch. A requirement's complexity moves the roles listed in `kitt.yml` `crew.escalation.roles` up or down one tier; every other role stays put. No role ever inherits the orchestrator's model. The designer exists only on projects declaring `specs.design_spec`. The auditor is a gate, not a per-change reviewer; do not invoke it during coder iteration.
 - **Every agent runs via the Task tool** (`subagent_type=<agent-name>`, fresh isolated context). Never role-play an agent in the parent conversation. Orchestrator work stays in the parent: pre-steps, gates, tracking-doc status updates.
 - **Spec files are the authority.** Agents follow the project's coder and tester specs resolved from `kitt.yml`. With `specs.spec_writes: true` in `kitt.yml`, the owning agent amends its spec when a new pattern emerges; OFF (the default), agents flag proposals in their reports and the operator decides what lands. The orchestrator reads the field once at run start and passes it to every crew agent.
-- **Stop on failure.** Missing required input: stop and report, do not guess paths. Auditor BLOCKED: the blocker-fix sequence, never a blind re-run. Every stop for a person prints the escalation line (`<escalation>`).
+- **Stop on failure.** Missing required input: stop and report, do not guess paths. Auditor BLOCKED: the blocker-fix sequence, never a blind re-run. Every stop for a person records the stop and prints the escalation line (`<escalation>`).
 - **Two operator gates, set per project in `kitt.yml` `crew.gates`, never in session.** `req_review` (`per_run` | `pre_approved`) gates the requirement before the first dispatch; `blocker_triage` (`operator` | `orchestrator`) decides who assigns each BLOCKER of a failed audit. `resolve_crew_models` returns the `gates` map; the orchestrator reads it at session start (intake item 4) and holds it. In session the operator may only make a run stricter ("review this one" forces the REQ review gate for that REQ), the same way "treat this one as high" overrides complexity. Neither gate substitutes for the auditor, which every sequence runs: an approved REQ says nothing about the code, and an UNBLOCKED audit only certifies that the code matches whatever the REQ said.
 - **Every project declares its API contract** (`api_contract` in `kitt.yml`, by `kind`). `openapi` or `graphql`: the contract is a machine-readable OpenAPI document or GraphQL schema, and it must be reachable with a matching generator pin. The backend owns it; the frontend consumes a generated client; agents cite contract items by **contract reference**: a JSON Pointer into the OpenAPI document, or the operation / type name in the GraphQL schema. Never hand-copied shapes. `none`: the project exposes and consumes no machine-readable API (a static site, for instance). There is nothing to reach or cite, so every contract step below is not applicable, and the audit report records each one as not applicable. A REQ that would give a `none` project an API is a declaration mismatch the scout flags and the operator resolves. No `api_contract` section, or an `openapi` / `graphql` contract that cannot be reached: stop at setup.
 </essential_principles>
@@ -45,7 +45,7 @@ Definition: the workspace-mode rule under "Path conventions" in `kitt-yml-schema
 <session_intake>
 ## Session intake (once per session, not per REQ)
 
-1. **Run type.** Ask the operator: (1) crew run, (2) blocker fix after a BLOCKED audit, (3) frontend handoff track, (4) light run for a small, well-scoped, test-neutral change. Route to the matching sequence below. (Unattended operation is not an intake option: `scripts/autorun.sh` resumes a session the operator started and answered intake in, and exits on the escalation line.)
+1. **Run type.** Ask the operator: (1) crew run, (2) blocker fix after a BLOCKED audit, (3) frontend handoff track, (4) light run for a small, well-scoped, test-neutral change. Route to the matching sequence below. (Unattended operation is not an intake option: `scripts/autorun.sh` resumes a session the operator started and answered intake in, and exits on the stop the orchestrator records.)
 2. **Scope.** From the tracking document's baseline, confirm which REQ(s) this session targets, or "the backlog" (`source: local` only; see `<backlog_run>`). The orchestrator never invents a REQ-ID.
 3. **Structural context.** Ask for session-level decisions not in the REQs (module consolidation, endpoint renames, excluded scope, data-migration decisions, version pins, known-wrong legacy behaviors to drop, reference docs). Record the answers, or an explicit "none", in the tracking document; every agent reads them from there. Mid-session changes are edits to the document, not a re-interview.
 4. **Gates.** Call `mcp__kitt__resolve_crew_models` with the absolute `kitt.yml` path and hold its `gates` map for the session.
@@ -93,7 +93,7 @@ Runs after REQ resolution pre-flight and before the CRAG pre-step, on every sequ
 
 **Skip only when no REQ is in scope** — a light run on a styling or copy change the operator described in session. There is no requirement document to review, and the change description is the operator's own words from one turn earlier.
 
-**Unattended runs.** Under `per_run`, and for any REQ whose stamp is `stale` or `missing`, the orchestrator prints the escalation line and `scripts/autorun.sh` exits there: one pause per REQ, the gate working, not the script failing. Under `pre_approved` the loop proceeds through every approved REQ without stopping.
+**Unattended runs.** Under `per_run`, and for any REQ whose stamp is `stale` or `missing`, the orchestrator escalates (`<escalation>`) and `scripts/autorun.sh` exits there: one pause per REQ, the gate working, not the script failing. Under `pre_approved` the loop proceeds through every approved REQ without stopping.
 </req_review_gate>
 
 <model_resolution>
@@ -183,21 +183,21 @@ When intake Scope is the backlog, call `next_ready_req` with the absolute `kitt.
 
 1. Run `next` through the crew sequence, gates included.
 2. UNBLOCKED: `set_req_status(path, "done")`, then call `next_ready_req` again. BLOCKED follows the blocker-fix sequence; an escalation there ends the backlog run.
-3. `next` is null: if `invalid`, `awaiting_approval`, `blocked`, or `in_progress` is non-empty, escalate naming them (with each `invalid` entry's reason), leaving out the REQs this backlog run is holding for designer baseline approval (Step 1.5). When all four are empty apart from those held REQs, print `## Crew Backlog Complete` on a line of its own, followed by a short summary (REQs done, REQs held for baseline approval) and stop.
+3. `next` is null: if `invalid`, `awaiting_approval`, `blocked`, or `in_progress` is non-empty, escalate naming them (with each `invalid` entry's reason), leaving out the REQs this backlog run is holding for designer baseline approval (Step 1.5). When all four are empty apart from those held REQs, call `record_crew_stop` as in `<escalation>` with `state` = `complete`, then print `## Crew Backlog Complete` followed by a short summary (REQs done, REQs held for baseline approval) and stop.
 
-`ok: false` escalates with the errors verbatim.
+`next_ready_req` returning `ok: false` escalates with the errors verbatim.
 </backlog_run>
 
 <escalation>
 ## Escalation: every stop for a person
 
-Whenever the orchestrator stops for a person (REQ review needed, operator triage on BLOCKED, an escalated blocker, STALE baseline from the scout, resolver or validator `ok: false`, nothing ready in a backlog), it prints the line, at the start of a line of its own,
+Whenever the orchestrator stops for a person (REQ review needed, operator triage on BLOCKED, an escalated blocker, STALE baseline from the scout, resolver or validator `ok: false`, nothing ready in a backlog), it first calls `mcp__kitt__record_crew_stop` with `directory` = the absolute path of the directory the session was launched in (the workspace root in workspace mode), `state` = `blocked` when the stop is a BLOCKED audit under `blocker_triage: operator` and `escalated` for every other stop, the REQ ID (empty for the backlog), and the one-line reason. Then it prints
 
 ```
 ## Crew Escalation: <REQ-ID or backlog> — <one-line reason>
 ```
 
-and stops. `scripts/autorun.sh` exits 4 on that line; it matches marker lines only, so mentioning a marker inside a sentence never stops the loop. With the default `BLOCKED_STOPS=true` it checks the latest audit verdict before the escalation line, so a BLOCKED audit under operator triage, escalation line included, exits 3; a BLOCKED verdict superseded by an UNBLOCKED re-audit does not stop it, and `## Crew Backlog Complete` outranks both (exit 5). With `blocker_triage: orchestrator` the operator runs autorun with `BLOCKED_STOPS=false`: a routed BLOCKED verdict does not end the loop, and an escalation does (exit 4).
+and stops. The printed line is for the operator to read. `scripts/autorun.sh` reads the record instead, `.kitt/crew-stop.json` in the launch directory, and exits on its state: `blocked` 3, `escalated` 4, `complete` (recorded by a finished backlog run) 5. autorun never reads the printed lines, so never skip the call; if `record_crew_stop` returns `ok: false`, print its errors under the escalation line.
 </escalation>
 
 <frontend_handoff_sequence>

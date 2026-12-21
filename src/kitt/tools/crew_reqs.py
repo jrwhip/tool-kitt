@@ -1,4 +1,4 @@
-"""Requirement approval and backlog order for unattended crew runs.
+"""Requirement approval, backlog order, and stop records for unattended crew runs.
 
 The crew's REQ review gate shows the operator each requirement before
 an agent works from it. With ``crew.gates.req_review: pre_approved``
@@ -29,8 +29,12 @@ functions keep that check deterministic:
   ``done``, approved when the project pre-approves, lowest
   ``priority`` first. Every other requirement is accounted for in its
   result.
+* :func:`record_crew_stop` writes ``.kitt/crew-stop.json`` in the
+  session's launch directory when the orchestrator stops for a person
+  or finishes a backlog, so ``autorun.sh`` reads why the session ended
+  from a file rather than from the session's output.
 
-Both writers rewrite one frontmatter field, keep every other line as
+Both requirement writers rewrite one frontmatter field, keep every other line as
 written, and write the file's own line endings byte for byte. They
 parse the text they built before writing it: the file is written only
 when the field reads back as the value just set and every other field
@@ -50,6 +54,7 @@ import hashlib
 import json
 import re
 from dataclasses import dataclass
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
@@ -57,6 +62,7 @@ import yaml
 
 from .._atomic_write import atomic_write_bytes
 from ._crew_gates import REQ_REVIEW_PRE_APPROVED, parse_gates
+from ._gitignore import ensure_gitignored
 from .crew_contracts import _split_frontmatter
 
 if TYPE_CHECKING:
@@ -71,17 +77,26 @@ APPROVAL_APPROVED = "approved"
 APPROVAL_STALE = "stale"
 APPROVAL_MISSING = "missing"
 
+CREW_STOP_FILE = ".kitt/crew-stop.json"
+CREW_STOP_STATES: tuple[str, ...] = ("blocked", "escalated", "complete")
+
 
 def _canonical(value: Any) -> Any:
-    """``value`` with every mapping key, at any depth, as a string.
+    """``value`` in a form ``json.dumps`` serializes the same in every process.
 
-    YAML allows non-string keys (``{1: a}``), which ``json.dumps`` with
-    ``sort_keys`` cannot order against string keys.
+    Every mapping key, at any depth, becomes a string: YAML allows
+    non-string keys (``{1: a}``), which ``json.dumps`` with
+    ``sort_keys`` cannot order against string keys. A set (YAML
+    ``!!set``) becomes a list sorted by each item's JSON form, because
+    set iteration order varies with the process's hash seed.
     """
     if isinstance(value, dict):
         return {str(k): _canonical(v) for k, v in value.items()}
     if isinstance(value, (list, tuple)):
         return [_canonical(v) for v in value]
+    if isinstance(value, (set, frozenset)):
+        items = [_canonical(v) for v in value]
+        return sorted(items, key=lambda item: json.dumps(item, sort_keys=True, default=str))
     return value
 
 
@@ -175,17 +190,22 @@ def _continues_value(line: str) -> bool:
     return line[:1] in (" ", "\t") or line.startswith("- ") or line.rstrip() == "-"
 
 
-def _set_field(frontmatter_text: str, key: str, value: str, newline: str) -> str:
+def _set_field(frontmatter_text: str, key: str, value: str, newline: str) -> tuple[str, bool]:
     """Set one top-level frontmatter field, keeping every other line as written.
 
-    The field's whole value is replaced: its key line and every
-    continuation line under it become the single ``key: value`` line.
-    Blank lines inside the value go with it; blank lines after it stay.
+    The field's key line, written plain (``key:``) or quoted
+    (``"key":``, ``'key':``), and every continuation line under it
+    become the single ``key: value`` line. Blank lines inside the value
+    go with it; blank lines after it stay. With no key line the field
+    is appended. Returns the new text and whether a key line was
+    replaced.
     """
     replacement = f"{key}: {value}{newline}"
+    k = re.escape(key)
+    key_line = re.compile(rf"""(?:{k}|"{k}"|'{k}')[ \t]*:""")
     lines = frontmatter_text.splitlines(keepends=True)
     for start, line in enumerate(lines):
-        if not line.startswith(f"{key}:"):
+        if not key_line.match(line):
             continue
         end = start + 1
         scan = end
@@ -197,10 +217,10 @@ def _set_field(frontmatter_text: str, key: str, value: str, newline: str) -> str
                 end = scan
             else:
                 break
-        return "".join(lines[:start]) + replacement + "".join(lines[end:])
+        return "".join(lines[:start]) + replacement + "".join(lines[end:]), True
     if frontmatter_text and not frontmatter_text.endswith("\n"):
         frontmatter_text += newline
-    return frontmatter_text + replacement
+    return frontmatter_text + replacement, False
 
 
 def _write_field(path: Path, req: _Req, key: str, value: str) -> str | None:
@@ -209,14 +229,20 @@ def _write_field(path: Path, req: _Req, key: str, value: str) -> str | None:
     The rewritten text is encoded to the exact bytes that will land on
     disk, and those bytes are decoded and parsed again before the write.
     They land only when the field reads back as ``value`` and every
-    other field and the body read back as they were. A refused rewrite
-    or a failed write leaves the file untouched and returns the error.
+    other field and the body read back as they were. A field the
+    frontmatter already has must be rewritten in place: when no line
+    for it was found (a layout the line edit does not recognize), an
+    appended line would sit beside the original as a duplicate key, so
+    the rewrite is refused. A refused rewrite or a failed write leaves
+    the file untouched and returns the error.
     """
     nl = req.newline
-    data = f"---{nl}{_set_field(req.frontmatter_text, key, value, nl)}---{nl}{req.body}".encode()
+    frontmatter_text, replaced = _set_field(req.frontmatter_text, key, value, nl)
+    data = f"---{nl}{frontmatter_text}---{nl}{req.body}".encode()
     reread = _parse_req(path, data.decode("utf-8"))
     if (
-        not isinstance(reread, _Req)
+        (key in req.frontmatter and not replaced)
+        or not isinstance(reread, _Req)
         or reread.frontmatter != {**req.frontmatter, key: value}
         or reread.body != req.body
     ):
@@ -529,7 +555,9 @@ def next_ready_req(kitt_yml_path: str) -> str:
         errors.append(f"{kitt_yml} is not a mapping")
         return json.dumps(result, indent=2)
 
-    crew = data.get("crew") or {}
+    crew = data.get("crew")
+    if crew is None:
+        crew = {}
     if not isinstance(crew, dict):
         errors.append("kitt.yml `crew` must be a mapping")
         crew = {}
@@ -629,8 +657,64 @@ def next_ready_req(kitt_yml_path: str) -> str:
     return json.dumps(result, indent=2)
 
 
+def record_crew_stop(directory: str, state: str, req_id: str = "", reason: str = "") -> str:
+    """Record why the crew orchestrator stopped, for ``autorun.sh`` to read.
+
+    Call this immediately before printing the ``## Crew Escalation:``
+    or ``## Crew Backlog Complete`` line. ``autorun.sh`` deletes the
+    file before each session and, after the session ends, stops on the
+    recorded state instead of resuming: ``blocked`` exits 3,
+    ``escalated`` exits 4, ``complete`` exits 5.
+
+    Writes ``<directory>/.kitt/crew-stop.json`` atomically as
+    ``{"state", "req_id", "reason", "recorded_at"}`` (``recorded_at``
+    is an ISO 8601 UTC timestamp), creating ``.kitt/`` when it is
+    missing, and makes sure the directory's ``.gitignore`` lists the
+    file.
+
+    Args:
+        directory: Absolute path of the directory the session was
+            launched in (autorun's ``WORK_DIR``).
+        state: ``blocked`` (a BLOCKED audit stopping for operator
+            triage), ``escalated`` (any other stop for a person), or
+            ``complete`` (the backlog run finished).
+        req_id: The REQ the stop concerns; empty for the backlog.
+        reason: The one-line reason printed on the escalation line.
+
+    Returns:
+        JSON: ``{"ok": bool, "path", "errors": [...]}``. A relative
+        ``directory``, a missing directory, an unknown ``state``, and a
+        write the filesystem refuses are errors, and nothing is written.
+    """
+    root = Path(directory).expanduser()
+    target = root / CREW_STOP_FILE
+    errors: list[str] = []
+    if not root.is_absolute():
+        errors.append(f"directory must be absolute, got {directory!r}")
+    elif not root.is_dir():
+        errors.append(f"directory not found: {root}")
+    if state not in CREW_STOP_STATES:
+        errors.append(f"state must be one of {', '.join(CREW_STOP_STATES)}, got {state!r}")
+    if not errors:
+        record = {
+            "state": state,
+            "req_id": req_id,
+            "reason": reason,
+            "recorded_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
+        }
+        data = (json.dumps(record, indent=2) + "\n").encode("utf-8")
+        try:
+            target.parent.mkdir(exist_ok=True)
+            atomic_write_bytes(target, data)
+        except OSError as e:
+            errors.append(f"could not write {target}: {e}")
+        else:
+            ensure_gitignored(root, CREW_STOP_FILE)
+    return json.dumps({"ok": not errors, "path": str(target), "errors": errors}, indent=2)
+
+
 def register(mcp: FastMCP) -> None:
-    """Register the requirement approval-check and backlog tools with the KITT MCP server.
+    """Register the requirement approval-check, backlog, and stop-record tools.
 
     :func:`approve_reqs` is not registered: the operator records approval
     through ``kitt approve-reqs``.
@@ -638,3 +722,4 @@ def register(mcp: FastMCP) -> None:
     mcp.tool()(check_req_approval)
     mcp.tool()(set_req_status)
     mcp.tool()(next_ready_req)
+    mcp.tool()(record_crew_stop)

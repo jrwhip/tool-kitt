@@ -1,10 +1,11 @@
-"""Tests for ``tools._gitignore.ensure_sidecar_gitignored`` (DEMO-123).
+"""Tests for ``tools._gitignore`` (DEMO-123).
 
-The helper guarantees that ``<workspace>/.gitignore`` lists
-``LEARNINGS.embeddings.npz`` so the machine-specific embeddings
+``ensure_sidecar_gitignored`` guarantees that ``<workspace>/.gitignore``
+lists ``LEARNINGS.embeddings.npz`` so the machine-specific embeddings
 sidecar never lands in source control. Idempotent; called from
 ``append_learnings`` and ``seed_learnings`` after every in-workspace
-write.
+write. ``ensure_gitignored`` is the general form; a second entry joins
+the KITT section the first one created.
 
 Integration with the learnings public API (the actual call sites)
 is exercised in ``test_learnings.py``; this file pins the helper's
@@ -16,7 +17,7 @@ from __future__ import annotations
 from pathlib import Path
 
 from kitt.tools._embeddings import EMBEDDINGS_SIDECAR_FILENAME
-from kitt.tools._gitignore import ensure_sidecar_gitignored
+from kitt.tools._gitignore import ensure_gitignored, ensure_sidecar_gitignored
 
 
 class TestEnsureSidecarGitignored:
@@ -139,3 +140,25 @@ class TestEnsureSidecarGitignored:
 
         # No exception escapes the helper.
         ensure_sidecar_gitignored(tmp_path)
+
+
+class TestEnsureGitignored:
+    def test_a_second_entry_joins_the_existing_kitt_section(self, tmp_path: Path):
+        (tmp_path / ".gitignore").write_text("build/\n", encoding="utf-8")
+        ensure_sidecar_gitignored(tmp_path)
+
+        ensure_gitignored(tmp_path, ".kitt/crew-stop.json")
+
+        text = (tmp_path / ".gitignore").read_text(encoding="utf-8")
+        assert text.count("# KITT (do not edit between markers)") == 1
+        assert text.endswith(f"{EMBEDDINGS_SIDECAR_FILENAME}\n.kitt/crew-stop.json\n# /KITT\n")
+        assert text.startswith("build/\n")
+
+    def test_idempotent_for_any_entry(self, tmp_path: Path):
+        ensure_gitignored(tmp_path, ".kitt/crew-stop.json")
+        first = (tmp_path / ".gitignore").read_text(encoding="utf-8")
+
+        ensure_gitignored(tmp_path, ".kitt/crew-stop.json")
+
+        assert (tmp_path / ".gitignore").read_text(encoding="utf-8") == first
+        assert first.count(".kitt/crew-stop.json") == 1
