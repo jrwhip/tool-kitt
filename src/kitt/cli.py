@@ -461,12 +461,13 @@ def _open_terminal() -> _Terminal:
 
 
 def _show_req(write: Callable[[str], object], path: Path, text: str, current: str) -> None:
-    """Write the requirement file as visible text, then its current hash."""
+    """Write the requirement file and its path as visible text, then its current hash."""
     shown, escaped = _visible_text(text)
-    write(f"==> {path}\n")
+    name, _ = _visible_text(str(path))
+    write(f"==> {name}\n")
     if escaped:
         write(
-            f"warning: {path} contains invisible or control characters, shown below "
+            f"warning: {name} contains invisible or control characters, shown below "
             "as escapes such as \\r, \\x1b and \\u200b; the file holds the raw characters\n"
         )
     write(shown if shown.endswith("\n") else shown + "\n")
@@ -489,10 +490,12 @@ def _run_approve_reqs(args: argparse.Namespace) -> int:
     as the text printed, and is the ``expected_hash`` passed to
     :func:`~kitt.tools.crew_reqs.approve_reqs`, so an edit landing
     between the showing and the stamp is refused rather than approved.
-    Characters that do not show as themselves are printed escaped (see
+    Characters that do not show as themselves, in the file and in every
+    path, id and message printed, are printed escaped (see
     :func:`_visible_text`), so what the operator reads is every
-    character being stamped. ``--dry-run`` prints to stdout,
-    stamps nothing, and needs no terminal.
+    character being stamped and a file name cannot hide what the
+    terminal shows. ``--dry-run`` prints to stdout, stamps nothing, and
+    needs no terminal.
     """
     import json
 
@@ -505,7 +508,8 @@ def _run_approve_reqs(args: argparse.Namespace) -> int:
         except OSError:
             for arg in args.reqs:
                 path, _ = _split_req_arg(arg)
-                print(f"error: requirement {path} not approved: {NO_TERMINAL}", file=sys.stderr)
+                line = f"error: requirement {path} not approved: {NO_TERMINAL}"
+                print(_visible_text(line)[0], file=sys.stderr)
             return 1
 
     results: list[tuple[str, bool]] = []
@@ -559,7 +563,7 @@ def _run_approve_reqs(args: argparse.Namespace) -> int:
             terminal.close()
 
     for line, ok in results:
-        print(line, file=sys.stdout if ok else sys.stderr)
+        print(_visible_text(line)[0], file=sys.stdout if ok else sys.stderr)
     return 0 if all(ok for _, ok in results) else 1
 
 

@@ -6,7 +6,8 @@ project pre-approves requirements:
 * An approval stamp covers the whole file as written except the values
   of its ``status`` and ``approved`` entries, as the YAML parser places
   them: a status change keeps it, and so does stamping a file that had
-  no ``approved`` line or an empty one; an edit to the frontmatter or
+  no ``approved`` line or an empty one, or recording a status in a
+  file that had no ``status`` line; an edit to the frontmatter or
   the body voids it, a comment (on the ``status`` line or inside the
   ``approved`` entry included), a reordering, a layout change, or text
   that only looks like a ``status`` line inside another value included;
@@ -155,6 +156,14 @@ class TestApproval:
         assert check["state"] == "approved"
         assert check["hash"] == before
 
+    def test_recording_a_status_in_a_file_without_one_keeps_the_approval(self, tmp_path):
+        path = _req(tmp_path / "requirements", "REQ-A-1")
+        _edit(path, "status: pending\n", "")
+        approve_reqs([_shown(path)])
+        assert json.loads(set_req_status(str(path), "in_progress"))["ok"] is True
+        assert "status: in_progress\n" in path.read_text(encoding="utf-8")
+        assert json.loads(check_req_approval(str(path)))["state"] == "approved"
+
     def test_trailing_whitespace_and_line_endings_do_not_change_the_hash(self):
         fm = "id: REQ-A-1\n"
         assert requirement_hash(fm, "a\nb\n") == requirement_hash(fm, "a  \nb\n\n\n")
@@ -171,10 +180,10 @@ class TestApproval:
             "id: R\nstatus: pending\ntitle: T\napproved: sha256:x\n",
             "id: R\nstatus: pending\ntitle: T\napproved:\n",
             "id: R\nstatus: pending\n'approved': sha256:x\ntitle: T\n",
+            "id: R\ntitle: T\n",
         ):
             assert requirement_hash(same, body) == base, same
         for different in (
-            "id: R\ntitle: T\n",
             "title: T\nid: R\nstatus: pending\n",
             "id: R\nstatus: pending\ntitle: T  # a comment\n",
             "id: R\nstatus: pending  # a comment\ntitle: T\n",

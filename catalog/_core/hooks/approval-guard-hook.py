@@ -29,13 +29,20 @@ requirement approval, the ``approved: sha256:<hex>`` stamp that
   script passes;
 * a shell command that writes into a ``.md`` file (an unquoted
   redirect operator onto a ``.md`` file or a ``.md.`` temp name,
-  ``tee``, ``sed -i``, ``perl -pi``, ``mv``, ``cp``, ``install``,
-  ``ln -f`` or ``rsync`` onto a ``.md`` path, ``dd of=``, interpreter
-  code that names a ``.md`` file) and whose text, heredoc bodies
-  included, carries an ``approved`` key line (see
-  :data:`_SHELL_APPROVED`). A hash on its own is not a stamp, so a
-  command that writes a digest into a document, or rewrites only the
-  hash of an existing stamp, passes.
+  ``tee``, an in-place ``sed`` or ``perl`` edit, ``mv``, ``cp``,
+  ``install``, ``ln -f`` or ``rsync`` onto a ``.md`` path, ``dd of=``,
+  interpreter code that names a ``.md`` file) and whose text, heredoc
+  bodies included, carries an ``approved`` key line (see
+  :data:`_SHELL_APPROVED`);
+* an in-place ``sed`` or ``perl`` edit of a ``.md`` file (``sed -i``,
+  ``--in-place``, ``perl -pi``, ``-0pi`` and the like) whose text holds
+  ``approved`` followed by a colon anywhere (see
+  :data:`_INLINE_APPROVED`) together with a ``sha256:`` or 64-hex
+  token anywhere, as in ``sed -i "/^status:/a approved: sha256:..."``.
+
+A hash on its own is not a stamp, so a command that writes a digest
+into a document, or rewrites only the hash of an existing stamp,
+passes.
 
 Copilot CLI's ``powershell`` commands get the same checks, read with
 PowerShell's quoting, the call operator ``&`` and dot-sourcing, plus the
@@ -103,6 +110,10 @@ _STAMP_TOKEN = re.compile(r"sha256:|(?<![0-9a-fA-F])[0-9a-fA-F]{64}(?![0-9a-fA-F
 _SHELL_APPROVED = re.compile(
     r"""(?:^|\\[nr]|`[nr]|[\^'"])[ \t]*(["']?)approved\1[ \t]*:(?![\w-])""", re.MULTILINE
 )
+# ``approved`` and a colon anywhere in an in-place edit's text, where an
+# edit script can put a line that starts with it (``a approved: ...``,
+# ``2i approved: ...``, a ``perl`` substitution's replacement).
+_INLINE_APPROVED = re.compile(r"approved[ \t]*:")
 _APPROVE_NAME = re.compile(r"approve[-_]reqs", re.IGNORECASE)
 
 
@@ -604,15 +615,17 @@ def _command_string(name: str, words: list[str], i: int) -> str | None:
 class _Scan:
     """What a shell command does that the guard cares about.
 
-    ``bodies`` holds every substitution cut out of the command, at any
-    depth, so a ``KITTSUBST<n>X`` placeholder means the same body
-    wherever it turns up. ``approve_variables`` names the variables
+    ``edits_markdown_in_place`` says a ``sed`` or ``perl`` in-place
+    edit writes a ``.md`` file. ``bodies`` holds every substitution cut
+    out of the command, at any depth, so a ``KITTSUBST<n>X`` placeholder
+    means the same body wherever it turns up. ``approve_variables`` names the variables
     assigned a substitution that names ``approve-reqs.sh``.
     """
 
     def __init__(self) -> None:
         self.approves = False
         self.writes_markdown = False
+        self.edits_markdown_in_place = False
         self.bodies: list[str] = []
         self.approve_variables: set[str] = set()
 
@@ -765,7 +778,7 @@ def _scan_segment(words: list[str], segment: _Segment, scan: _Scan, depth: int) 
     substituted = [scan.bodies[int(n)] for n in _PLACEHOLDER.findall(first)]
     variable = _VARIABLE.match(first)
     in_place = any(
-        w == "--in-place" or w.startswith("--in-place=") or re.fullmatch(r"-[a-zA-Z]*i\S*", w)
+        w == "--in-place" or w.startswith("--in-place=") or re.fullmatch(r"-[a-zA-Z0-9]*i\S*", w)
         for w in rest
     )
     interpreter = _INTERPRETER.match(name) is not None
@@ -795,11 +808,10 @@ def _scan_segment(words: list[str], segment: _Segment, scan: _Scan, depth: int) 
     if name == "find":
         for found in _find_commands(rest):
             _scan_segment(found, _Segment(""), scan, depth + 1)
-    if (
-        (name == "tee" and touches_markdown)
-        or (name in ("sed", "gsed", "perl") and in_place and touches_markdown)
-        or _copies_onto_markdown(name, rest)
-    ):
+    edits_in_place = name in ("sed", "gsed", "perl") and in_place and touches_markdown
+    if edits_in_place:
+        scan.edits_markdown_in_place = True
+    if (name == "tee" and touches_markdown) or edits_in_place or _copies_onto_markdown(name, rest):
         scan.writes_markdown = True
 
 
@@ -820,8 +832,21 @@ def _scan(command: str, scan: _Scan, depth: int = 0) -> None:
 
 
 def _verdict(scan: _Scan, command: str) -> bool:
-    """Deny an approve command, or a markdown write whose text carries an ``approved`` key line."""
-    return scan.approves or (scan.writes_markdown and bool(_SHELL_APPROVED.search(command)))
+    """Deny an approve command or a markdown write whose text carries a stamp.
+
+    Any write carries one when its text holds an ``approved`` key line;
+    an in-place edit also when its text holds ``approved`` and a colon
+    anywhere along with a ``sha256:`` or 64-hex token.
+    """
+    if scan.approves:
+        return True
+    if (
+        scan.edits_markdown_in_place
+        and _INLINE_APPROVED.search(command)
+        and _STAMP_TOKEN.search(command)
+    ):
+        return True
+    return scan.writes_markdown and bool(_SHELL_APPROVED.search(command))
 
 
 def _shell_denied(command: str) -> bool:

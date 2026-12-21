@@ -8,9 +8,11 @@ requirement whose approval still matches what the operator read. These
 functions keep that check deterministic:
 
 * :func:`requirement_hash` covers the whole file as written except the
-  values of ``status`` and ``approved``: their keys, frontmatter
-  comments, key order and layout included. A status change or a
-  re-stamp never voids an approval; any other edit does.
+  values of ``status`` and ``approved``, and a ``status`` or
+  ``approved`` line that holds nothing but its value: frontmatter
+  comments, key order and layout included. A status change, the first
+  ``status`` line included, or a re-stamp never voids an approval; any
+  other edit does.
 * :func:`check_req_approval` reports whether one requirement's stamp
   is ``approved``, ``stale`` (edited since), or ``missing``, and the
   requirement's current hash.
@@ -98,10 +100,10 @@ def _normalized(text: str) -> str:
     return "\n".join(line.rstrip(" \t") for line in text.replace("\r\n", "\n").split("\n"))
 
 
-# What an unhashed value hashes as, and an ``approved`` entry that is
+# What an unhashed value hashes as, and an unhashed entry that is
 # nothing but its key and that value on one line.
 _VALUE_PLACEHOLDER = "<value>"
-_BARE_APPROVED = re.compile(r"""[ \t]*(["']?)approved\1[ \t]*: <value>""")
+_BARE_ENTRY = re.compile(r"""[ \t]*(["']?)(?:approved|status)\1[ \t]*: <value>""")
 
 
 def requirement_hash(frontmatter_text: str, body: str) -> str:
@@ -111,16 +113,17 @@ def requirement_hash(frontmatter_text: str, body: str) -> str:
     and ``approved``. Each top-level ``status`` and ``approved`` entry
     the YAML parser reads (see :func:`_fields`) keeps its key, its
     comments and every line it spans; only its value is replaced by a
-    fixed placeholder, an empty value included. An ``approved`` entry
-    that is nothing but the key and its value on one line, with no
-    comment, is left out altogether, so a file with no ``approved``
-    line hashes the same as the file once stamped: stamping appends
-    exactly such a line. The rest of the frontmatter, comments, key
-    order and layout included, and the body are hashed as written. Line
-    endings count as ``\\n``, and trailing spaces and tabs on a line and
-    blank lines at either end of the body are ignored, so re-saving the
-    file in another editor does not void an approval. Every other
-    change does.
+    fixed placeholder, an empty value included. A ``status`` or
+    ``approved`` entry that is nothing but the key and its value on one
+    line, with no comment, is left out altogether, so a file with no
+    ``status`` or ``approved`` line hashes the same as the file once
+    :func:`set_req_status` or :func:`approve_reqs` has written one:
+    each appends exactly such a line. The rest of the frontmatter,
+    comments, key order and layout included, and the body are hashed as
+    written. Line endings count as ``\\n``, and trailing spaces and tabs
+    on a line and blank lines at either end of the body are ignored, so
+    re-saving the file in another editor does not void an approval.
+    Every other change does.
 
     Raises ``yaml.YAMLError`` or ``ValueError`` when the frontmatter is
     not a YAML mapping.
@@ -137,7 +140,7 @@ def requirement_hash(frontmatter_text: str, body: str) -> str:
         first, last = line_starts[field.start], line_starts[field.end]
         entry = frontmatter_text[first:start] + field.replacement(_VALUE_PLACEHOLDER)
         entry += frontmatter_text[end:last]
-        if field.key == "approved" and _BARE_APPROVED.fullmatch(entry.rstrip()):
+        if _BARE_ENTRY.fullmatch(entry.rstrip()):
             start, end, replacement = first, last, ""
         else:
             replacement = field.replacement(_VALUE_PLACEHOLDER)
@@ -459,7 +462,7 @@ def set_req_status(req_path: str, status: str) -> str:
     """Record a requirement's ``status:`` in its frontmatter.
 
     The approval stamp is unaffected, because the hash leaves out the
-    ``status`` value.
+    ``status`` value, and a ``status`` line this appends altogether.
 
     Args:
         req_path: Absolute path of a local requirement file.

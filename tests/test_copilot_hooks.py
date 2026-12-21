@@ -1052,6 +1052,9 @@ class TestApprovalGuard:
             f"echo '{STAMP}' &>> REQ-1.md",
             f"echo '{STAMP}' >| REQ-1.md",
             f"echo '{STAMP}' 2>/dev/null >REQ-1.md",
+            'sed -i "/^status:/a approved: sha256:abc" requirements/REQ-1.md',
+            'sed -i "2i approved: sha256:abc" requirements/REQ-1.md',
+            "perl -0pi -e 's/(status: \\w+\\n)/$1approved: sha256:abc\\n/' requirements/REQ-1.md",
         ],
         ids=[
             "script",
@@ -1113,6 +1116,9 @@ class TestApprovalGuard:
             "redirect-ampersand-append",
             "redirect-clobber",
             "redirect-after-descriptor",
+            "sed-append-after-match",
+            "sed-insert-at-line",
+            "perl-slurp-in-place",
         ],
     )
     def test_claude_shell_commands_that_approve_are_denied(self, tmp_path: Path, env, command: str):
@@ -1150,6 +1156,7 @@ class TestApprovalGuard:
             "eval echo approve-reqs.sh",
             "find requirements -name '*.md' -exec grep -l approved {} +",
             "ls requirements 2>&1 > listing.txt",
+            "sed -i 's/foo/bar/' README.md",
         ],
     )
     def test_claude_shell_commands_that_only_name_the_approve_command_are_allowed(

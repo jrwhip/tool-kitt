@@ -585,6 +585,38 @@ class TestApproveReqs:
         for raw in ("\x1b", "\r", "\u202e", "\u2066", "\x85", "\x7f"):
             assert raw not in out
 
+    def test_control_characters_in_a_file_name_print_as_escapes(
+        self,
+        tmp_path: Path,
+        monkeypatch: pytest.MonkeyPatch,
+        capsys: pytest.CaptureFixture[str],
+    ):
+        path = tmp_path / "REQ-CLI-1\x1b[8m.md"
+        path.write_text(REQ_TEXT.replace("Do the thing.", "Do the thing.\x1b[0m"), "utf-8")
+        shown = str(path).replace("\x1b", "\\x1b")
+
+        assert cli.main(["approve-reqs", "--dry-run", f"{path}@sha256:{'0' * 64}"]) == 1
+        dry = capsys.readouterr()
+        assert f"==> {shown}\n" in dry.out
+        assert f"warning: {shown} contains" in dry.out
+        assert f"error: requirement {shown} does not match" in dry.err
+
+        terminal = _at_terminal(monkeypatch, "y")
+        assert cli.main(["approve-reqs", str(path)]) == 0
+        assert f"==> {shown}\n" in terminal.output
+
+        _without_a_terminal(monkeypatch)
+        assert cli.main(["approve-reqs", str(path)]) == 1
+        refused = capsys.readouterr()
+        assert f"error: requirement {shown} not approved" in refused.err
+
+        assert cli.main(["approve-reqs", "--dry-run", f"{tmp_path}/missing\x1b[8m.md"]) == 1
+        missing = capsys.readouterr()
+        assert "missing\\x1b[8m.md: cannot read" in missing.err
+
+        for output in (dry.out, dry.err, terminal.output, refused.err, missing.err):
+            assert "\x1b" not in output
+
     @pytest.mark.parametrize(
         ("raw", "escape"),
         [
