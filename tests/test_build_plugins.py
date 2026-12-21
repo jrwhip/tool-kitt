@@ -649,7 +649,7 @@ class TestServerBundle:
         ]
         assert not offenders, offenders[:5]
 
-    def test_pyproject_declares_runtime_deps_and_the_serve_entry_point(
+    def test_pyproject_declares_runtime_deps_and_the_entry_points(
         self, out_dir: Path
     ):
         text = (out_dir / "kitt-core" / "server" / "pyproject.toml").read_text(
@@ -658,6 +658,8 @@ class TestServerBundle:
         for dep in SERVER_DEPENDENCIES:
             assert f'"{dep}"' in text
         assert f'{SERVER_ENTRY_POINT} = "kitt.cli:serve"' in text
+        # scripts/approve-reqs.sh runs `kitt approve-reqs` from this bundle.
+        assert 'kitt = "kitt.cli:main"' in text
         assert to_semver(__version__) in text
         # The embeddings deps ship deliberately (Phase 1): the local
         # semantic-search provider is the default and must work out of

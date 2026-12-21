@@ -62,8 +62,7 @@ def parse_gates(section: dict[str, Any], errors: list[str]) -> dict[str, str]:
             continue
         if not isinstance(value, str) or value.strip() not in allowed:
             errors.append(
-                f"kitt.yml `crew.gates.{key}` must be one of {', '.join(allowed)}, "
-                f"got {value!r}"
+                f"kitt.yml `crew.gates.{key}` must be one of {', '.join(allowed)}, got {value!r}"
             )
             continue
         gates[key] = value.strip()

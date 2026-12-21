@@ -3,22 +3,40 @@
 The crew's REQ review gate shows the operator each requirement before
 an agent works from it. With ``crew.gates.req_review: pre_approved``
 (see :mod:`kitt.tools._crew_gates`) the operator reads and approves a
-batch of requirements ahead of time instead, and a run proceeds on any
-requirement whose approval still matches its text. These tools keep
-that check deterministic:
+batch of requirements ahead of time, and a run proceeds on any
+requirement whose approval still matches what the operator read. These
+functions keep that check deterministic:
 
-* :func:`approve_reqs` stamps ``approved: sha256:<hex>`` into each
-  requirement's frontmatter. The hash covers the text below the
-  frontmatter, so status changes never void an approval and any edit
-  to the requirement itself does.
+* :func:`requirement_hash` covers the whole requirement, frontmatter
+  and body, except its ``status`` and ``approved`` fields. A status
+  change or a re-stamp never voids an approval; any other edit does.
 * :func:`check_req_approval` reports whether one requirement's stamp
-  is ``approved``, ``stale`` (edited since), or ``missing``.
+  is ``approved``, ``stale`` (edited since), or ``missing``, and the
+  requirement's current hash.
+* :func:`approve_reqs` stamps ``approved: sha256:<hex>`` into each
+  requirement's frontmatter, but only when the file still hashes to the
+  value :func:`check_req_approval` returned when it was shown, so the
+  stamp covers exactly the text the operator approved. Approval is
+  recorded by the operator through ``kitt approve-reqs`` (the
+  ``kitt-core`` plugin's ``scripts/approve-reqs.sh``), not by a model
+  tool: :func:`register` does not expose this function to the MCP
+  server.
 * :func:`set_req_status` records ``status:`` in the frontmatter; the
-  orchestrator writes ``done`` when the audit returns UNBLOCKED.
+  orchestrator writes ``done`` when the audit returns UNBLOCKED and
+  ``cancelled`` when the operator cancels a requirement at review.
 * :func:`next_ready_req` picks the next requirement a backlog run
   should take: ``status: pending``, every ``depends_on`` entry
   ``done``, approved when the project pre-approves, lowest
-  ``priority`` first.
+  ``priority`` first. Every other requirement is accounted for in its
+  result.
+
+Both writers rewrite one frontmatter field, keep every other line as
+written, and write the file's own line endings byte for byte. They
+parse the text they built before writing it: the file is written only
+when the field reads back as the value just set and every other field
+and the body read back unchanged. A layout the line edit cannot handle
+(flow-style frontmatter, a duplicated key) and a write the filesystem
+refuses are reported and the file left as it was.
 
 Only local requirement files carry frontmatter. With
 ``requirements.source: jira`` there is nothing to stamp; the REQ
@@ -31,12 +49,13 @@ from __future__ import annotations
 import hashlib
 import json
 import re
+from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 import yaml
 
-from .._atomic_write import atomic_write_text
+from .._atomic_write import atomic_write_bytes
 from ._crew_gates import REQ_REVIEW_PRE_APPROVED, parse_gates
 from .crew_contracts import _split_frontmatter
 
@@ -44,126 +63,268 @@ if TYPE_CHECKING:
     from mcp.server.fastmcp import FastMCP
 
 HASH_PREFIX = "sha256:"
-STATUS_VALUES: tuple[str, ...] = ("pending", "in_progress", "done")
+STATUS_VALUES: tuple[str, ...] = ("pending", "in_progress", "done", "cancelled")
+UNHASHED_FIELDS: frozenset[str] = frozenset({"approved", "status"})
+DEFAULT_REQUIREMENTS_DIR = "requirements"
 
 APPROVAL_APPROVED = "approved"
 APPROVAL_STALE = "stale"
 APPROVAL_MISSING = "missing"
 
 
-def requirement_hash(body: str) -> str:
-    """The approval hash of a requirement body.
+def _canonical(value: Any) -> Any:
+    """``value`` with every mapping key, at any depth, as a string.
 
-    Trailing whitespace on each line and blank lines at either end are
-    ignored, so re-saving the file in another editor does not void an
-    approval. Every other change does.
+    YAML allows non-string keys (``{1: a}``), which ``json.dumps`` with
+    ``sort_keys`` cannot order against string keys.
     """
+    if isinstance(value, dict):
+        return {str(k): _canonical(v) for k, v in value.items()}
+    if isinstance(value, (list, tuple)):
+        return [_canonical(v) for v in value]
+    return value
+
+
+def requirement_hash(frontmatter: dict[str, Any], body: str) -> str:
+    """The approval hash of a requirement.
+
+    Covers every frontmatter field except ``status`` and ``approved``,
+    in a canonical form (key order and YAML layout do not matter), plus
+    the body. Trailing whitespace on each body line and blank lines at
+    either end of the body are ignored, so re-saving the file in
+    another editor does not void an approval. Every other change does.
+    """
+    fields = _canonical({k: v for k, v in frontmatter.items() if str(k) not in UNHASHED_FIELDS})
+    canonical = json.dumps(fields, sort_keys=True, default=str)
     lines = [line.rstrip() for line in body.splitlines()]
     normalized = "\n".join(lines).strip("\n")
-    return HASH_PREFIX + hashlib.sha256(normalized.encode("utf-8")).hexdigest()
+    payload = f"{canonical}\n---\n{normalized}"
+    return HASH_PREFIX + hashlib.sha256(payload.encode("utf-8")).hexdigest()
 
 
-def _read_req(path: Path) -> tuple[dict[str, Any], str, str] | str:
-    """``(frontmatter, frontmatter_text, body)`` of a requirement, or an error string."""
-    if not path.is_absolute():
-        return f"requirement path must be absolute, got {path}"
-    if not path.is_file():
-        return f"requirement not found: {path}"
-    try:
-        text = path.read_text(encoding="utf-8")
-    except OSError as e:
-        return f"cannot read requirement {path}: {e}"
+@dataclass(frozen=True)
+class _Req:
+    """A requirement file read into its parts."""
+
+    frontmatter: dict[str, Any]
+    frontmatter_text: str
+    body: str
+    newline: str
+
+
+@dataclass(frozen=True)
+class _ReqError:
+    """Why a requirement file cannot be used.
+
+    ``reason`` is the problem on its own, for the ``invalid`` entry of a
+    backlog file; ``message`` names the file as well.
+    """
+
+    path: Path
+    reason: str
+
+    @property
+    def message(self) -> str:
+        return f"requirement {self.path}: {self.reason}"
+
+
+def _newline(text: str) -> str:
+    """The line ending of ``text``'s first line: ``\\r\\n`` or ``\\n``."""
+    first, _, _ = text.partition("\n")
+    return "\r\n" if first.endswith("\r") else "\n"
+
+
+def _parse_req(path: Path, text: str) -> _Req | _ReqError:
     frontmatter_text, body = _split_frontmatter(text)
     if frontmatter_text is None:
-        return f"requirement {path} has no YAML frontmatter"
+        first = text.lstrip("\ufeff").partition("\n")[0]
+        if first.strip() == "---":
+            return _ReqError(path, "frontmatter opened by `---` is never closed by `---`")
+        return _ReqError(path, "no YAML frontmatter (the file must start with a `---` line)")
     try:
         parsed = yaml.safe_load(frontmatter_text)
     except yaml.YAMLError as e:
-        return f"requirement {path} has malformed frontmatter: {e}"
-    return (parsed if isinstance(parsed, dict) else {}), frontmatter_text, body
+        return _ReqError(path, f"malformed frontmatter: {e}")
+    if not isinstance(parsed, dict):
+        return _ReqError(path, "frontmatter is not a mapping")
+    return _Req(parsed, frontmatter_text, body, _newline(text))
 
 
-def _set_field(frontmatter_text: str, key: str, value: str) -> str:
-    """Set one top-level frontmatter field, keeping every other line as written."""
-    pattern = re.compile(rf"^{re.escape(key)}:.*$", re.MULTILINE)
-    replacement = f"{key}: {value}"
-    if pattern.search(frontmatter_text):
-        return pattern.sub(replacement, frontmatter_text, count=1)
+def _read_req(path: Path) -> _Req | _ReqError:
+    if not path.is_absolute():
+        return _ReqError(path, "path must be absolute")
+    if not path.is_file():
+        return _ReqError(path, "not found")
+    try:
+        data = path.read_bytes()
+    except OSError as e:
+        return _ReqError(path, f"cannot read: {e}")
+    try:
+        text = data.decode("utf-8")
+    except UnicodeDecodeError as e:
+        return _ReqError(path, f"not valid UTF-8: {e}")
+    return _parse_req(path, text)
+
+
+def _continues_value(line: str) -> bool:
+    """Whether a frontmatter line belongs to the value of the key above it.
+
+    An indented line (a wrapped scalar, a block scalar, a nested mapping)
+    or a ``-`` list entry at the left margin does.
+    """
+    return line[:1] in (" ", "\t") or line.startswith("- ") or line.rstrip() == "-"
+
+
+def _set_field(frontmatter_text: str, key: str, value: str, newline: str) -> str:
+    """Set one top-level frontmatter field, keeping every other line as written.
+
+    The field's whole value is replaced: its key line and every
+    continuation line under it become the single ``key: value`` line.
+    Blank lines inside the value go with it; blank lines after it stay.
+    """
+    replacement = f"{key}: {value}{newline}"
+    lines = frontmatter_text.splitlines(keepends=True)
+    for start, line in enumerate(lines):
+        if not line.startswith(f"{key}:"):
+            continue
+        end = start + 1
+        scan = end
+        while scan < len(lines):
+            if not lines[scan].strip():
+                scan += 1
+            elif _continues_value(lines[scan]):
+                scan += 1
+                end = scan
+            else:
+                break
+        return "".join(lines[:start]) + replacement + "".join(lines[end:])
     if frontmatter_text and not frontmatter_text.endswith("\n"):
-        frontmatter_text += "\n"
-    return frontmatter_text + replacement + "\n"
+        frontmatter_text += newline
+    return frontmatter_text + replacement
 
 
-def _write_req(path: Path, frontmatter_text: str, body: str) -> None:
-    atomic_write_text(path, f"---\n{frontmatter_text}---\n{body}")
+def _write_field(path: Path, req: _Req, key: str, value: str) -> str | None:
+    """Write ``key: value`` into the requirement's frontmatter, or say why not.
+
+    The rewritten text is encoded to the exact bytes that will land on
+    disk, and those bytes are decoded and parsed again before the write.
+    They land only when the field reads back as ``value`` and every
+    other field and the body read back as they were. A refused rewrite
+    or a failed write leaves the file untouched and returns the error.
+    """
+    nl = req.newline
+    data = f"---{nl}{_set_field(req.frontmatter_text, key, value, nl)}---{nl}{req.body}".encode()
+    reread = _parse_req(path, data.decode("utf-8"))
+    if (
+        not isinstance(reread, _Req)
+        or reread.frontmatter != {**req.frontmatter, key: value}
+        or reread.body != req.body
+    ):
+        return f"requirement {path}: could not rewrite {key} safely; edit the file by hand"
+    try:
+        atomic_write_bytes(path, data)
+    except OSError as e:
+        return f"requirement {path}: could not write {key}: {e}"
+    return None
 
 
-def _approval_state(frontmatter: dict[str, Any], body: str) -> str:
+def _approval_state(frontmatter: dict[str, Any], digest: str) -> str:
     recorded = frontmatter.get("approved")
     if not isinstance(recorded, str) or not recorded.startswith(HASH_PREFIX):
         return APPROVAL_MISSING
-    return APPROVAL_APPROVED if recorded == requirement_hash(body) else APPROVAL_STALE
+    return APPROVAL_APPROVED if recorded == digest else APPROVAL_STALE
 
 
-def approve_reqs(req_paths: list[str]) -> str:
-    """Record the operator's approval of each requirement's current text.
+def approve_reqs(reqs: list[dict[str, str]]) -> str:
+    """Record the operator's approval of each requirement as it was shown.
 
     Call this only after the operator has read each requirement in full
-    and said to approve it. Writes ``approved: sha256:<hex>`` into each
-    file's frontmatter, replacing any earlier stamp.
+    and said to approve it. Each entry carries the hash
+    :func:`check_req_approval` returned when the requirement was shown;
+    a file whose current hash differs has changed since the operator
+    read it and is not stamped. A matching file gets
+    ``approved: sha256:<hex>`` in its frontmatter, replacing any earlier
+    stamp.
 
     Args:
-        req_paths: Absolute paths of local requirement files.
+        reqs: One ``{"path": <absolute path>, "expected_hash": <hash>}``
+            entry per local requirement file the operator approved.
 
     Returns:
         JSON: ``{"ok": bool, "approved": [{"path", "id", "hash"}],
-        "errors": [...]}``. A file that cannot be read or has no
-        frontmatter is reported in ``errors`` and left untouched; the
-        others are still stamped.
+        "errors": [...]}``. A malformed entry, a file that cannot be
+        read or has no mapping frontmatter, a file changed since it was
+        shown, a file whose frontmatter cannot be rewritten safely, and
+        a file the filesystem refuses to write are reported in
+        ``errors`` and left untouched; the others are still stamped.
     """
     approved: list[dict[str, str]] = []
     errors: list[str] = []
-    for raw in req_paths:
-        path = Path(raw).expanduser()
-        read = _read_req(path)
-        if isinstance(read, str):
-            errors.append(read)
+    for entry in reqs:
+        raw = entry.get("path") if isinstance(entry, dict) else None
+        expected = entry.get("expected_hash") if isinstance(entry, dict) else None
+        if not isinstance(raw, str) or not raw or not isinstance(expected, str) or not expected:
+            errors.append(f"each entry needs a `path` and an `expected_hash`, got {entry!r}")
             continue
-        frontmatter, frontmatter_text, body = read
-        digest = requirement_hash(body)
-        _write_req(path, _set_field(frontmatter_text, "approved", digest), body)
+        path = Path(raw).expanduser()
+        req = _read_req(path)
+        if isinstance(req, _ReqError):
+            errors.append(req.message)
+            continue
+        digest = requirement_hash(req.frontmatter, req.body)
+        if digest != expected:
+            errors.append(
+                f"requirement {path} changed since it was shown "
+                f"(shown {expected}, now {digest}); show it again before approving"
+            )
+            continue
+        failure = _write_field(path, req, "approved", digest)
+        if failure:
+            errors.append(failure)
+            continue
         approved.append(
-            {"path": str(path), "id": str(frontmatter.get("id") or path.stem), "hash": digest}
+            {"path": str(path), "id": str(req.frontmatter.get("id") or path.stem), "hash": digest}
         )
     return json.dumps({"ok": not errors, "approved": approved, "errors": errors}, indent=2)
 
 
 def check_req_approval(req_path: str) -> str:
-    """Report whether a requirement's recorded approval matches its current text.
+    """Report a requirement's current hash and whether its approval matches it.
 
     Args:
         req_path: Absolute path of a local requirement file.
 
     Returns:
         JSON: ``{"ok": bool, "path", "id", "state": "approved" | "stale"
-        | "missing", "errors": [...]}``. ``stale`` means the text changed
-        after approval; the REQ review gate runs again before any
-        dispatch. Read-only.
+        | "missing", "hash", "errors": [...]}``. ``hash`` is the
+        requirement's current hash: the operator approves this text by
+        running ``approve-reqs.sh <path>@<hash>`` from the terminal,
+        which stamps the file only if it still hashes to this value.
+        ``stale`` means the requirement changed after approval; the REQ
+        review gate runs again before any dispatch. Read-only.
     """
     path = Path(req_path).expanduser()
-    read = _read_req(path)
-    if isinstance(read, str):
+    req = _read_req(path)
+    if isinstance(req, _ReqError):
         return json.dumps(
-            {"ok": False, "path": str(path), "id": path.stem, "state": None, "errors": [read]},
+            {
+                "ok": False,
+                "path": str(path),
+                "id": path.stem,
+                "state": None,
+                "hash": None,
+                "errors": [req.message],
+            },
             indent=2,
         )
-    frontmatter, _, body = read
+    digest = requirement_hash(req.frontmatter, req.body)
     return json.dumps(
         {
             "ok": True,
             "path": str(path),
-            "id": str(frontmatter.get("id") or path.stem),
-            "state": _approval_state(frontmatter, body),
+            "id": str(req.frontmatter.get("id") or path.stem),
+            "state": _approval_state(req.frontmatter, digest),
+            "hash": digest,
             "errors": [],
         },
         indent=2,
@@ -173,15 +334,19 @@ def check_req_approval(req_path: str) -> str:
 def set_req_status(req_path: str, status: str) -> str:
     """Record a requirement's ``status:`` in its frontmatter.
 
-    The approval stamp is unaffected, because the hash covers only the
-    text below the frontmatter.
+    The approval stamp is unaffected, because the hash leaves out the
+    ``status`` field.
 
     Args:
         req_path: Absolute path of a local requirement file.
-        status: One of ``pending``, ``in_progress``, ``done``.
+        status: One of ``pending``, ``in_progress``, ``done``,
+            ``cancelled``.
 
     Returns:
-        JSON: ``{"ok": bool, "path", "status", "errors": [...]}``.
+        JSON: ``{"ok": bool, "path", "status", "errors": [...]}``. A
+        file that cannot be read, has no mapping frontmatter, whose
+        frontmatter cannot be rewritten safely, or that the filesystem
+        refuses to write is reported in ``errors`` and left untouched.
     """
     path = Path(req_path).expanduser()
     value = status.strip()
@@ -195,32 +360,116 @@ def set_req_status(req_path: str, status: str) -> str:
             },
             indent=2,
         )
-    read = _read_req(path)
-    if isinstance(read, str):
+    req = _read_req(path)
+    if isinstance(req, _ReqError):
+        failure: str | None = req.message
+    else:
+        failure = _write_field(path, req, "status", value)
+    if failure:
         return json.dumps(
-            {"ok": False, "path": str(path), "status": None, "errors": [read]}, indent=2
+            {"ok": False, "path": str(path), "status": None, "errors": [failure]}, indent=2
         )
-    _, frontmatter_text, body = read
-    _write_req(path, _set_field(frontmatter_text, "status", value), body)
     return json.dumps({"ok": True, "path": str(path), "status": value, "errors": []}, indent=2)
 
 
-def _priority_key(entry: dict[str, Any]) -> tuple[int, int, str]:
+def _is_priority(value: Any) -> bool:
+    return isinstance(value, int) and not isinstance(value, bool)
+
+
+def _natural_key(text: str) -> list[str | int]:
+    """``text`` split into text and number runs, so ``REQ-2`` sorts before ``REQ-10``.
+
+    ``re.split`` with a capture group alternates text and digits starting
+    with text, so two keys compare position by position, str with str
+    and int with int.
+    """
+    return [int(part) if i % 2 else part for i, part in enumerate(re.split(r"(\d+)", text))]
+
+
+def _priority_key(entry: dict[str, Any]) -> tuple[int, int, list[str | int]]:
     priority = entry["priority"]
-    if isinstance(priority, bool) or not isinstance(priority, int):
-        return (1, 0, entry["id"])
-    return (0, priority, entry["id"])
+    if not _is_priority(priority):
+        return (1, 0, _natural_key(entry["id"]))
+    return (0, priority, _natural_key(entry["id"]))
+
+
+def _requirements_dir(
+    kitt_yml: Path, requirements: dict[str, Any], errors: list[str]
+) -> Path | None:
+    """The local requirements directory ``kitt.yml`` names, or None after an error."""
+    local = requirements.get("local")
+    if local is None:
+        local = {}
+    if not isinstance(local, dict):
+        errors.append(f"kitt.yml `requirements.local` must be a mapping, got {local!r}")
+        return None
+    rel: Any = local.get("path")
+    if rel is None or (isinstance(rel, str) and not rel.strip()):
+        rel = DEFAULT_REQUIREMENTS_DIR
+    if not isinstance(rel, str):
+        errors.append(f"kitt.yml `requirements.local.path` must be a string, got {rel!r}")
+        return None
+    return kitt_yml.parent / rel.strip()
+
+
+def _is_ignored(path: Path) -> bool:
+    """Whether a file in the requirements directory is not a requirement.
+
+    ``README.md`` (any case) and any file whose name starts with ``_``
+    (a template, a note) are not requirements. Every other ``*.md`` is.
+    """
+    return path.name.lower() == "readme.md" or path.name.startswith("_")
+
+
+def _invalid_reason(path: Path, frontmatter: dict[str, Any]) -> str | None:
+    """Why a parsed requirement file cannot be run, or None when it can."""
+    req_id = frontmatter.get("id")
+    if req_id is None:
+        return "no `id` (the key is lowercase `id:`)"
+    if not isinstance(req_id, str) or not req_id.strip():
+        return f"`id` must be a non-empty string, got {req_id!r}"
+    if req_id != path.stem:
+        return (
+            f"file is named {path.name} but its id is {req_id!r}; the crew resolves a "
+            f"requirement as <requirements.local.path>/<id>.md, so the id must be "
+            f"{path.stem!r} or the file renamed {req_id}.md"
+        )
+    status = frontmatter.get("status")
+    if status is None:
+        return "no `status`"
+    if not isinstance(status, str) or status not in STATUS_VALUES:
+        return f"unrecognized status {status!r}; expected one of {', '.join(STATUS_VALUES)}"
+    return None
 
 
 def next_ready_req(kitt_yml_path: str) -> str:
     """Pick the next requirement a backlog crew run should take.
 
-    Reads every ``<REQ-ID>.md`` under the project's
-    ``requirements.local.path``. A requirement is ready when its
-    ``status`` is ``pending``, every id in its ``depends_on`` is
-    ``done``, and, when ``crew.gates.req_review`` is ``pre_approved``,
-    its approval stamp matches its text. The lowest ``priority`` wins;
-    ties and missing priorities fall back to id order.
+    Every ``*.md`` directly under the project's
+    ``requirements.local.path`` (default ``requirements``) is a
+    requirement, except ``README.md`` (any case) and files whose name
+    starts with ``_`` (templates, notes), which are listed in
+    ``ignored``. A requirement file must be UTF-8, open and close its
+    frontmatter with ``---`` lines, have frontmatter that parses to a
+    mapping, carry an ``id`` that is a non-empty string equal to the
+    filename stem (the crew resolves a requirement as ``<id>.md``), and
+    a ``status`` of exactly ``pending``, ``in_progress``, ``done``, or
+    ``cancelled``. A file that fails any of these goes to ``invalid``
+    under its filename stem with the reason, and is never ``next``.
+
+    A requirement is ready when its ``status`` is ``pending``, every id
+    in its ``depends_on`` is ``done``, and, when
+    ``crew.gates.req_review`` is ``pre_approved``, its approval stamp
+    is current. A ``cancelled`` requirement satisfies no dependency. The
+    lowest ``priority`` wins; ties and missing priorities fall back to
+    a natural sort on the id (``REQ-2`` before ``REQ-10``). ``warnings``
+    carries the notes that do not block a requirement: a ``priority``
+    that is not an integer (it sorts as missing) and a ``depends_on``
+    entry naming no requirement file (it is never done, so the
+    requirement stays blocked).
+
+    A ``requirements`` section that is not a mapping, or a
+    ``requirements.local`` that is not a mapping, is an error.
 
     Args:
         kitt_yml_path: Absolute path of the project's ``kitt.yml`` (the
@@ -234,14 +483,19 @@ def next_ready_req(kitt_yml_path: str) -> str:
               "gates": {"req_review": ..., "blocker_triage": ...},
               "next": {"id", "path", "title", "priority"} | null,
               "done": [ids],
+              "in_progress": [ids],
+              "cancelled": [ids],
               "blocked": [{"id", "waiting_on": [ids]}],
               "awaiting_approval": [{"id", "path", "state"}],
+              "invalid": [{"id", "path", "reason"}],
+              "ignored": [paths],
               "errors": [...],
               "warnings": [...]
             }
 
-        ``next`` is null when nothing is ready; ``blocked`` and
-        ``awaiting_approval`` say why. Read-only.
+        ``next`` is null when nothing is ready; every pending
+        requirement is then in ``blocked`` or ``awaiting_approval``.
+        Read-only.
     """
     errors: list[str] = []
     warnings: list[str] = []
@@ -250,8 +504,12 @@ def next_ready_req(kitt_yml_path: str) -> str:
         "gates": None,
         "next": None,
         "done": [],
+        "in_progress": [],
+        "cancelled": [],
         "blocked": [],
         "awaiting_approval": [],
+        "invalid": [],
+        "ignored": [],
         "errors": errors,
         "warnings": warnings,
     }
@@ -278,60 +536,81 @@ def next_ready_req(kitt_yml_path: str) -> str:
     gates = parse_gates(crew, errors)
     result["gates"] = gates
 
-    requirements = data.get("requirements") or {}
-    if not isinstance(requirements, dict):
+    requirements = data.get("requirements")
+    if requirements is None:
         requirements = {}
-    source = requirements.get("source", "local")
+    if not isinstance(requirements, dict):
+        errors.append(f"kitt.yml `requirements` must be a mapping, got {requirements!r}")
+        return json.dumps(result, indent=2)
+    source = requirements.get("source") or "local"
     if source != "local":
         errors.append(
             f"requirements.source is {source!r}; next_ready_req reads local REQ files, "
             "so the operator names each REQ for this source"
         )
         return json.dumps(result, indent=2)
-    local = requirements.get("local") or {}
-    rel = local.get("path", "requirements") if isinstance(local, dict) else "requirements"
-    req_dir = kitt_yml.parent / str(rel)
+    req_dir = _requirements_dir(kitt_yml, requirements, errors)
+    if req_dir is None:
+        return json.dumps(result, indent=2)
     if not req_dir.is_dir():
         errors.append(f"requirements directory not found: {req_dir}")
         return json.dumps(result, indent=2)
 
     entries: list[dict[str, Any]] = []
+    invalid: list[dict[str, str]] = result["invalid"]
     for path in sorted(req_dir.glob("*.md")):
-        read = _read_req(path)
-        if isinstance(read, str):
-            warnings.append(f"skipped: {read}")
+        if _is_ignored(path):
+            result["ignored"].append(str(path))
             continue
-        frontmatter, _, body = read
+        req = _read_req(path)
+        if isinstance(req, _ReqError):
+            invalid.append({"id": path.stem, "path": str(path), "reason": req.reason})
+            continue
+        reason = _invalid_reason(path, req.frontmatter)
+        if reason:
+            invalid.append({"id": path.stem, "path": str(path), "reason": reason})
+            continue
+        frontmatter = req.frontmatter
+        req_id = path.stem
+        priority = frontmatter.get("priority")
+        if priority is not None and not _is_priority(priority):
+            warnings.append(
+                f"{req_id}: priority {priority!r} is not an integer; it sorts as missing"
+            )
         depends = frontmatter.get("depends_on") or []
         if not isinstance(depends, list):
             depends = [depends]
         entries.append(
             {
-                "id": str(frontmatter.get("id") or path.stem),
+                "id": req_id,
                 "path": str(path),
                 "title": frontmatter.get("title"),
-                "priority": frontmatter.get("priority"),
-                "status": str(frontmatter.get("status") or "pending").strip(),
+                "priority": priority,
+                "status": frontmatter["status"],
                 "depends_on": [str(d) for d in depends],
-                "approval": _approval_state(frontmatter, body),
+                "approval": _approval_state(frontmatter, requirement_hash(frontmatter, req.body)),
             }
         )
 
-    by_id = {e["id"]: e for e in entries}
-    done = {e["id"] for e in entries if e["status"] == "done"}
-    result["done"] = sorted(done)
+    known = {e["id"] for e in entries} | {i["id"] for i in invalid}
+    for status in ("done", "in_progress", "cancelled"):
+        result[status] = sorted(e["id"] for e in entries if e["status"] == status)
+    done = set(result["done"])
     ready: list[dict[str, Any]] = []
     for entry in sorted(entries, key=_priority_key):
         if entry["status"] != "pending":
             continue
-        unknown = [d for d in entry["depends_on"] if d not in by_id]
+        unknown = [d for d in entry["depends_on"] if d not in known]
         if unknown:
             warnings.append(f"{entry['id']}: depends_on names unknown REQ(s) {', '.join(unknown)}")
         waiting = [d for d in entry["depends_on"] if d not in done]
         if waiting:
             result["blocked"].append({"id": entry["id"], "waiting_on": waiting})
             continue
-        if gates["req_review"] == REQ_REVIEW_PRE_APPROVED and entry["approval"] != APPROVAL_APPROVED:
+        if (
+            gates["req_review"] == REQ_REVIEW_PRE_APPROVED
+            and entry["approval"] != APPROVAL_APPROVED
+        ):
             result["awaiting_approval"].append(
                 {"id": entry["id"], "path": entry["path"], "state": entry["approval"]}
             )
@@ -351,8 +630,11 @@ def next_ready_req(kitt_yml_path: str) -> str:
 
 
 def register(mcp: FastMCP) -> None:
-    """Register the requirement approval and backlog tools with the KITT MCP server."""
-    mcp.tool()(approve_reqs)
+    """Register the requirement approval-check and backlog tools with the KITT MCP server.
+
+    :func:`approve_reqs` is not registered: the operator records approval
+    through ``kitt approve-reqs``.
+    """
     mcp.tool()(check_req_approval)
     mcp.tool()(set_req_status)
     mcp.tool()(next_ready_req)

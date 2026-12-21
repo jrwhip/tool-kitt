@@ -348,3 +348,107 @@ class TestLearningsSearch:
     def test_an_action_is_required(self, capsys: pytest.CaptureFixture[str]):
         assert cli.main(["learnings"]) == 2
         assert "append or search" in capsys.readouterr().err
+
+
+REQ_TEXT = """---
+id: REQ-CLI-1
+title: Approve from the terminal
+priority: 1
+depends_on: []
+status: pending
+---
+
+## Requirement
+Do the thing.
+"""
+
+
+def _req_file(directory: Path) -> Path:
+    path = directory / "REQ-CLI-1.md"
+    path.write_text(REQ_TEXT, encoding="utf-8")
+    return path
+
+
+def _approval(path: Path) -> dict[str, str]:
+    import json
+
+    from kitt.tools.crew_reqs import check_req_approval
+
+    return json.loads(check_req_approval(str(path)))
+
+
+class TestApproveReqs:
+    def test_bare_path_stamps_the_text_it_printed(
+        self, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+    ):
+        path = _req_file(tmp_path)
+        digest = _approval(path)["hash"]
+
+        assert cli.main(["approve-reqs", str(path)]) == 0
+
+        out = capsys.readouterr().out
+        assert REQ_TEXT in out
+        assert f"current hash: {digest}" in out
+        assert f"approved REQ-CLI-1 {digest}" in out
+        assert out.index(REQ_TEXT) < out.index("current hash:") < out.index("approved REQ-CLI-1")
+        assert _approval(path)["state"] == "approved"
+
+    def test_matching_hash_stamps(self, tmp_path: Path, capsys: pytest.CaptureFixture[str]):
+        path = _req_file(tmp_path)
+        digest = _approval(path)["hash"]
+
+        assert cli.main(["approve-reqs", f"{path}@{digest}"]) == 0
+
+        assert f"approved REQ-CLI-1 {digest}" in capsys.readouterr().out
+        assert _approval(path)["state"] == "approved"
+
+    def test_mismatched_hash_refuses_and_leaves_the_file_unchanged(
+        self, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+    ):
+        path = _req_file(tmp_path)
+
+        assert cli.main(["approve-reqs", f"{path}@sha256:{'0' * 64}"]) == 1
+
+        captured = capsys.readouterr()
+        assert "changed since it was shown" in captured.err
+        assert "approved REQ-CLI-1" not in captured.out
+        assert path.read_text(encoding="utf-8") == REQ_TEXT
+
+    def test_one_failure_fails_the_run_but_stamps_the_rest(
+        self, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+    ):
+        path = _req_file(tmp_path)
+
+        assert cli.main(["approve-reqs", str(path), str(tmp_path / "REQ-MISSING.md")]) == 1
+
+        captured = capsys.readouterr()
+        assert "approved REQ-CLI-1" in captured.out
+        assert "REQ-MISSING.md" in captured.err
+        assert _approval(path)["state"] == "approved"
+
+    def test_dry_run_writes_nothing(self, tmp_path: Path, capsys: pytest.CaptureFixture[str]):
+        path = _req_file(tmp_path)
+        digest = _approval(path)["hash"]
+
+        assert cli.main(["approve-reqs", "--dry-run", str(path)]) == 0
+
+        out = capsys.readouterr().out
+        assert REQ_TEXT in out
+        assert f"would approve REQ-CLI-1 {digest}" in out
+        assert path.read_text(encoding="utf-8") == REQ_TEXT
+
+    def test_relative_path_resolves_against_the_current_directory(
+        self,
+        tmp_path: Path,
+        monkeypatch: pytest.MonkeyPatch,
+        capsys: pytest.CaptureFixture[str],
+    ):
+        req_dir = tmp_path / "requirements"
+        req_dir.mkdir()
+        path = _req_file(req_dir)
+        monkeypatch.chdir(tmp_path)
+
+        assert cli.main(["approve-reqs", "requirements/REQ-CLI-1.md"]) == 0
+
+        assert str(path.resolve()) in capsys.readouterr().out
+        assert _approval(path)["state"] == "approved"

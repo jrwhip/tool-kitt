@@ -45,12 +45,15 @@ CLI-agnostic by design. Defaults target Claude Code (`claude --resume -y`, Claud
 
 | Variable | Default | Purpose |
 |---|---|---|
-| `RATE_LIMIT_PATTERN` | `You've hit your limit\|resets [0-9]+[ap]m` | Extended regex applied to the session output tail to detect rate-limit exits. |
+| `RATE_LIMIT_PATTERN` | `You've hit your limit\|resets [0-9]+[ap]m` | Extended regex applied to the last 100 lines of session output to detect rate-limit exits. |
 | `RESET_TIME_PATTERN` | `[0-9]+[ap]m` | Extended regex matching the reset-time token itself. Used to compute an accurate wait window. |
 | `NEEDS_INPUT_PATTERN` | see script | Extended regex matching phrases the CLI uses when it needs human direction. Rate-limit detection takes precedence. |
-| `BLOCKED_PATTERN` | `PR Readiness Verdict: *BLOCKED` | Extended regex applied to the session output tail to detect a BLOCKED audit verdict. On match the script exits `3` instead of resuming. The default matches the crew auditor's verdict line without matching `UNBLOCKED`. Skipped when `BLOCKED_STOPS` is `false`. |
-| `ESCALATION_PATTERN` | `## Crew Escalation:` | Extended regex applied to the session output tail to detect the crew orchestrator stopping for a person (`## Crew Escalation: <REQ-ID or backlog> — <reason>`). On match the script exits `4`. Checked before `BLOCKED_PATTERN`. |
-| `COMPLETE_PATTERN` | `## Crew Backlog Complete` | Extended regex applied to the session output tail to detect the end of a backlog run. On match the script exits `5` instead of resuming into a finished backlog. |
+| `VERDICT_LINE_PATTERN` | `^(## )?PR Readiness Verdict: *(UN)?BLOCKED *$` | Extended regex selecting audit verdict lines in the session output. The default matches the crew auditor's verdict heading as a whole line. Only the last matching line, the latest verdict, is tested against `BLOCKED_PATTERN`. |
+| `BLOCKED_PATTERN` | `Verdict: *BLOCKED *$` | Extended regex applied to the latest verdict line to detect a BLOCKED audit verdict. On match the script exits `3` instead of resuming. The default matches a BLOCKED verdict without matching `UNBLOCKED`. Checked before `ESCALATION_PATTERN`. Skipped when `BLOCKED_STOPS` is `false`. |
+| `ESCALATION_PATTERN` | `^(## )?Crew Escalation:` | Extended regex detecting the crew orchestrator stopping for a person (`## Crew Escalation: <REQ-ID or backlog> — <reason>`). On match the script exits `4`. |
+| `COMPLETE_PATTERN` | `^(## )?Crew Backlog Complete` | Extended regex detecting the end of a backlog run. On match the script exits `5` instead of resuming into a finished backlog. Checked before the verdict. |
+
+The four crew patterns are matched line by line against the whole session output, case-sensitively, after carriage returns are stripped. Each default is anchored to the start of the line and takes an optional `## ` heading marker, so a marker line matches whether or not the CLI renders the heading, and prose that mentions a marker mid-sentence never matches. An override keeps that behavior only if it keeps the `^` anchor.
 
 ### Optional environment variables (gate behavior)
 
@@ -64,7 +67,7 @@ CLI-agnostic by design. Defaults target Claude Code (`claude --resume -y`, Claud
 |---|---|---|
 | `SCRIPT_DIR` | `$WORK_DIR/.autorun` | Where run artifacts land (log file, last session output, etc). |
 | `LOG_FILE` | `$SCRIPT_DIR/autorun_YYYYMMDD.log` | Combined stdout/stderr log for the autorun loop. |
-| `SESSION_OUTPUT` | `$SCRIPT_DIR/.last_session_output.txt` | Captures the tail of the most recent session, used by every output-matching check. |
+| `SESSION_OUTPUT` | `$SCRIPT_DIR/.last_session_output.txt` | Captures the output of the most recent session, used by every output-matching check. The rate-limit and user-input checks read its last 100 and 50 lines; the crew marker checks read all of it. |
 | `PROMPT_LOG` | empty (disabled) | Optional path to a prompt log file. When set, lifecycle events (session resumed, rate limit hit, paused for input, escalation, BLOCKED verdict) get appended here. Works alongside `prompt-log-hook.py` in `_core/hooks/`. |
 
 ### Optional environment variables (timing)
@@ -80,7 +83,7 @@ CLI-agnostic by design. Defaults target Claude Code (`claude --resume -y`, Claud
 | `0` | Manual Ctrl+C during a session. Clean exit. |
 | `1` | Session ended for an unknown reason (task complete, error, or something the heuristics didn't classify). Review the output. |
 | `2` | CLI explicitly asked for human input. The script paused. Review the session output and respond manually. |
-| `3` | Audit gate BLOCKED. The session output matched `BLOCKED_PATTERN`, so the script stopped instead of resuming past the auditor's verdict. Resolve the blockers and resume manually. |
+| `3` | Audit gate BLOCKED. The latest verdict line matched `BLOCKED_PATTERN` (with `BLOCKED_STOPS` on), so the script stopped instead of resuming past the auditor's verdict. Resolve the blockers and resume manually. |
 | `4` | Crew escalation. The session output matched `ESCALATION_PATTERN`, so the orchestrator stopped for a person. Read the reason on the escalation line, act on it, and resume manually. |
 | `5` | Backlog complete. The session output matched `COMPLETE_PATTERN`; there is nothing left to resume into. |
 | `64` | Usage error. `WORK_DIR` was not set or does not point at a directory. |
@@ -134,11 +137,13 @@ BLOCKED_STOPS=false \
 
 **User-input detection:** greps the last 50 lines of session output against `NEEDS_INPUT_PATTERN`. Defaults match common question phrases used by Claude Code. Rate-limit detection takes precedence; a rate-limit exit is never treated as a question.
 
-**Escalation detection:** greps the last 100 lines of session output against `ESCALATION_PATTERN` (case-sensitive) before every resume decision. On match the script exits `4`. This is the first check after Ctrl+C, so an escalation outranks every other classification, including a BLOCKED verdict in the same tail.
+Checks run in this order after each session: Ctrl+C, backlog complete, BLOCKED verdict (when `BLOCKED_STOPS` is on), escalation, rate limit, user input; anything else is "reason unclear".
 
-**Blocked-verdict detection:** greps the same tail against `BLOCKED_PATTERN` (case-sensitive), unless `BLOCKED_STOPS` is `false`. On match the script exits `3` rather than piping `RESUME_MESSAGE` back in, so the loop never resumes past a gate the crew auditor closed. This check takes precedence over backlog-complete, rate-limit, and user-input handling.
+**Backlog-complete detection:** greps the whole session output against `COMPLETE_PATTERN`. On match the script exits `5` instead of resuming into a finished backlog. It is the first check after Ctrl+C: a finished run is over whatever an earlier audit in the session said.
 
-**Backlog-complete detection:** greps the same tail against `COMPLETE_PATTERN` (case-sensitive). On match the script exits `5` instead of resuming into a finished backlog. Takes precedence over rate-limit and user-input handling.
+**Blocked-verdict detection:** takes the last line in the whole session output matching `VERDICT_LINE_PATTERN`, the latest verdict, and tests it against `BLOCKED_PATTERN`, unless `BLOCKED_STOPS` is `false`. On match the script exits `3` rather than piping `RESUME_MESSAGE` back in, so the loop never resumes past a gate the crew auditor closed. However long the report after the verdict heading, and whatever prose follows it, the heading still decides; a BLOCKED verdict followed by an UNBLOCKED re-audit heading does not stop the loop. It runs before escalation detection: under operator triage the orchestrator follows a BLOCKED verdict with an escalation line, and the stop still reads as exit `3`.
+
+**Escalation detection:** greps the whole session output against `ESCALATION_PATTERN`. On match the script exits `4`. With `BLOCKED_STOPS=false` a BLOCKED verdict is routed rather than final, and this is the check that stops the loop when the orchestrator escalates.
 
 Note: `RESET_TIME_PATTERN` must match a token that ends in `am`/`pm` (the parser extracts the hour and an `[ap]m` suffix to compute the wait window). A pattern like `[0-9]+:[0-9]+` matches, but the parse of its result fails; keep the `[ap]m` token in any override.
 

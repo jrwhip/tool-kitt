@@ -28,8 +28,7 @@ id: REQ-<KEY>-<n>
 title: <short imperative title>
 priority: <1..n, unique>
 depends_on: [<REQ ids, or empty>]
-status: pending                 # pending | in_progress | done
-approved: sha256:<hex>          # written only by the approve_reqs tool, never by hand; absent until the operator approves
+status: pending                 # pending | in_progress | done | cancelled
 complexity: medium              # optional: low | medium | high; moves the crew's escalation roles down or up one model tier
 project: <member slug>          # workspace mode only: the one member this REQ writes to
 also_writes: []                 # workspace mode only, rare: extra member slugs this REQ may write
@@ -44,7 +43,7 @@ also_writes: []                 # workspace mode only, rare: extra member slugs 
 
 In Jira or GitHub, the body is identical; frontmatter maps to issue fields (priority, links for depends_on), and the issue key or number is the id.
 
-**Status and approval.** A new REQ is `status: pending`. The crew orchestrator records later states through the `set_req_status` tool, writing `done` when the REQ's audit returns UNBLOCKED. `approved:` is the operator's recorded approval: `approve_reqs` hashes the text below the frontmatter, so a status change keeps the approval and any edit to the requirement voids it. Leave the line out when drafting; see `<approval>`.
+**Status and approval.** A new REQ is `status: pending`. The crew orchestrator records later states through the `set_req_status` tool: `in_progress` when the REQ passes REQ review at the start of its crew run, `done` when the REQ's audit returns UNBLOCKED, `cancelled` when the operator cancels it at REQ review. A cancelled REQ stays on disk and satisfies no `depends_on`. The file is named `<id>.md`, the name the crew resolves it by, and `status` holds one of the four values exactly as written above. Every `*.md` in the requirements directory is read as a REQ except `README.md` and files whose name starts with `_`, so a template or a notes file is named `_<name>.md` (`_TEMPLATE.md`). A backlog run reports any other file that breaks a rule here, or whose frontmatter is not opened and closed by `---` lines or does not parse as YAML (quote a title that contains `: `), as invalid and never runs it. The operator's approval is an `approved: sha256:<hex>` line that the operator's `approve-reqs.sh` writes into the frontmatter (see `<approval>`), never written by hand: its hash covers the whole requirement except its `status` and `approved` fields, so a status change keeps the approval and any other edit, frontmatter or body, voids it.
 
 **Complexity.** Optional. The operator sets it when they already know a REQ is a one-line change (`low`) or a cross-cutting one (`high`); leave it out otherwise and the crew reads the scout contract's file count instead. It is a cost dial, not a priority: it decides which model tier the crew's escalation roles run on (`kitt-yml-schema.md`, "Section: `crew`"). Never set it from the code; set it from the ask.
 
@@ -63,7 +62,17 @@ In Jira or GitHub, the body is identical; frontmatter maps to issue fields (prio
 </quality_bar>
 
 <approval>
-After the REQ set is written, when the project's `kitt.yml` has `crew.gates.req_review: pre_approved` (or the operator asks to approve the set now), take the operator through each REQ in turn: show the file verbatim, frontmatter and body, and ask whether to approve it. On the operator's explicit approval, call `approve_reqs` with the absolute paths of the approved files and report the result. Silence is not approval, and neither is approving a summary: a REQ the operator has not seen in full, or has not said yes to, stays unstamped and the crew reviews it when its run starts. Approval applies to local REQ files only; a Jira issue has no frontmatter to stamp, so its review happens per run.
+After the REQ set is written, when the project's `kitt.yml` has `crew.gates.req_review: pre_approved` (or the operator asks to approve the set now), take the operator through each REQ in turn: call `check_req_approval` on the file and hold its `hash`, then show the file verbatim, frontmatter and body.
+
+Approval is the operator's alone, recorded from the terminal. Give the operator the exact line to type, one `<absolute path>@<held hash>` argument per REQ they have read:
+
+```
+! "${CLAUDE_PLUGIN_ROOT}/scripts/approve-reqs.sh" /path/to/requirements/REQ-AUTH-1.md@sha256:<hash> /path/to/requirements/REQ-AUTH-2.md@sha256:<hash>
+```
+
+The script prints each REQ and its current hash, stamps each file that still hashes to the value in its argument, and refuses one that changed since it was shown. After the operator runs it, call `check_req_approval` on each file again and report which are `approved`; one that is not was not stamped, so show it again and give a fresh line.
+
+Never run the script yourself and never write `approved:` into a file. Silence is not approval, and neither is approving a summary: a REQ the operator has not seen in full gets no line, and one the operator has not stamped is reviewed by the crew when its run starts. Approval applies to local REQ files only; a Jira issue has no frontmatter to stamp, so its review happens per run.
 </approval>
 
 <standalone_use>

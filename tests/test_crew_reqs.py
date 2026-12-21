@@ -3,14 +3,30 @@
 These pin the contract the crew orchestrator relies on when the
 project pre-approves requirements:
 
-* An approval stamp covers the text below the frontmatter: a status
-  change keeps it, an edit to the requirement voids it, and editor
-  whitespace noise does not.
-* Writing a field keeps every other frontmatter line as written,
-  comments included.
+* An approval stamp covers the whole requirement except its
+  ``status`` and ``approved`` fields: a status change keeps it, an edit
+  to the frontmatter or the body voids it, and editor whitespace noise
+  does not.
+* ``approve_reqs`` stamps only a file that still hashes to the value
+  shown to the operator, and a failure on one file never stops the
+  rest of the batch.
+* Writing a field replaces its whole value, continuation lines
+  included, and keeps every other frontmatter line as written,
+  comments included, in the file's own line endings byte for byte. A
+  write lands only when the rewritten frontmatter reads back with the
+  new value and every other field unchanged; a flow-style or
+  duplicate-key layout, or frontmatter that is not a mapping, leaves
+  the file byte-identical. A write the filesystem refuses is an error,
+  never an exception.
 * ``next_ready_req`` takes the lowest-priority pending requirement
   whose dependencies are done, and under ``pre_approved`` only one
-  with a current approval.
+  with a current approval; ties and missing priorities go in natural
+  id order. Every ``*.md`` in the requirements directory is a
+  requirement except ``README.md`` and ``_``-prefixed files, which are
+  listed in ``ignored``; a requirement file that fails validation is
+  listed in ``invalid`` under its filename stem and never taken.
+* A ``requirements`` or ``requirements.local`` section that is not a
+  mapping is an error.
 * ``crew.gates`` accepts only the documented values; anything else is
   an error and the attended default stands.
 """
@@ -18,7 +34,11 @@ project pre-approves requirements:
 from __future__ import annotations
 
 import json
+import os
+import sys
 from pathlib import Path
+
+import pytest
 
 from kitt.tools._crew_gates import DEFAULT_GATES, parse_gates
 from kitt.tools.crew_reqs import (
@@ -34,7 +54,7 @@ def _req(
     req_dir: Path,
     req_id: str,
     *,
-    priority: int = 1,
+    priority: int | str = 1,
     status: str = "pending",
     depends_on: str = "[]",
     body: str = "## Requirement\nDo the thing.\n",
@@ -69,13 +89,24 @@ def _kitt_yml(tmp_path: Path, crew_block: str = "") -> Path:
 PRE_APPROVED = "crew:\n  gates:\n    req_review: pre_approved\n"
 
 
+def _shown(path: Path) -> dict[str, str]:
+    """The approve_reqs entry for a requirement as check_req_approval shows it now."""
+    return {"path": str(path), "expected_hash": json.loads(check_req_approval(str(path)))["hash"]}
+
+
+def _edit(path: Path, old: str, new: str) -> None:
+    path.write_text(path.read_text(encoding="utf-8").replace(old, new), encoding="utf-8")
+
+
 class TestApproval:
     def test_approve_then_check_reports_approved(self, tmp_path):
         path = _req(tmp_path / "requirements", "REQ-A-1")
-        result = json.loads(approve_reqs([str(path)]))
+        result = json.loads(approve_reqs([_shown(path)]))
         assert result["ok"] is True
         assert result["approved"][0]["id"] == "REQ-A-1"
-        assert json.loads(check_req_approval(str(path)))["state"] == "approved"
+        check = json.loads(check_req_approval(str(path)))
+        assert check["state"] == "approved"
+        assert check["hash"] == result["approved"][0]["hash"]
 
     def test_unstamped_requirement_is_missing(self, tmp_path):
         path = _req(tmp_path / "requirements", "REQ-A-1")
@@ -83,38 +114,89 @@ class TestApproval:
 
     def test_editing_the_body_makes_the_approval_stale(self, tmp_path):
         path = _req(tmp_path / "requirements", "REQ-A-1")
-        approve_reqs([str(path)])
-        path.write_text(
-            path.read_text(encoding="utf-8").replace("Do the thing.", "Do another thing."),
-            encoding="utf-8",
-        )
+        approve_reqs([_shown(path)])
+        _edit(path, "Do the thing.", "Do another thing.")
         assert json.loads(check_req_approval(str(path)))["state"] == "stale"
+
+    def test_editing_the_frontmatter_makes_the_approval_stale(self, tmp_path):
+        req_dir = tmp_path / "requirements"
+        for field, old, new in (
+            ("complexity", "complexity: medium", "complexity: high"),
+            ("depends_on", "depends_on: []", "depends_on: [REQ-A-9]"),
+            ("title", "title: REQ-A-1 title", "title: Another title"),
+            ("priority", "priority: 1", "priority: 7"),
+            ("also_writes", "status: pending\n", "status: pending\nalso_writes: [web]\n"),
+        ):
+            path = _req(req_dir, "REQ-A-1")
+            approve_reqs([_shown(path)])
+            _edit(path, old, new)
+            assert json.loads(check_req_approval(str(path)))["state"] == "stale", field
 
     def test_status_change_keeps_the_approval(self, tmp_path):
         path = _req(tmp_path / "requirements", "REQ-A-1")
-        approve_reqs([str(path)])
+        approve_reqs([_shown(path)])
+        before = json.loads(check_req_approval(str(path)))["hash"]
         assert json.loads(set_req_status(str(path), "done"))["ok"] is True
-        assert json.loads(check_req_approval(str(path)))["state"] == "approved"
+        check = json.loads(check_req_approval(str(path)))
+        assert check["state"] == "approved"
+        assert check["hash"] == before
 
     def test_trailing_whitespace_does_not_change_the_hash(self):
-        assert requirement_hash("a\nb\n") == requirement_hash("a  \nb\n\n\n")
-        assert requirement_hash("a\nb\n") != requirement_hash("a\nc\n")
+        fm = {"id": "REQ-A-1"}
+        assert requirement_hash(fm, "a\nb\n") == requirement_hash(fm, "a  \nb\n\n\n")
+        assert requirement_hash(fm, "a\nb\n") != requirement_hash(fm, "a\nc\n")
+
+    def test_hash_ignores_status_approved_and_key_order(self):
+        body = "a\n"
+        base = requirement_hash({"id": "R", "title": "T"}, body)
+        assert requirement_hash({"title": "T", "id": "R"}, body) == base
+        assert requirement_hash({"id": "R", "title": "T", "status": "done"}, body) == base
+        assert requirement_hash({"id": "R", "title": "T", "approved": "sha256:x"}, body) == base
+        assert requirement_hash({"id": "R", "title": "U"}, body) != base
+
+    def test_non_string_keys_at_any_depth_hash(self, tmp_path):
+        path = tmp_path / "REQ-A-1.md"
+        path.write_text(
+            "---\nid: REQ-A-1\nstatus: pending\nmeta: {1: a, b: c}\n---\n\nDo it.\n",
+            encoding="utf-8",
+        )
+        result = json.loads(approve_reqs([_shown(path)]))
+        assert result["ok"] is True
+        assert json.loads(check_req_approval(str(path)))["state"] == "approved"
+        assert requirement_hash({"meta": {1: "a", "b": "c"}}, "") == requirement_hash(
+            {"meta": {"b": "c", "1": "a"}}, ""
+        )
 
     def test_reapproval_replaces_the_stamp(self, tmp_path):
         path = _req(tmp_path / "requirements", "REQ-A-1")
-        approve_reqs([str(path)])
-        path.write_text(
-            path.read_text(encoding="utf-8").replace("Do the thing.", "Changed."),
-            encoding="utf-8",
-        )
-        approve_reqs([str(path)])
+        approve_reqs([_shown(path)])
+        _edit(path, "Do the thing.", "Changed.")
+        approve_reqs([_shown(path)])
         text = path.read_text(encoding="utf-8")
         assert text.count("approved:") == 1
         assert json.loads(check_req_approval(str(path)))["state"] == "approved"
 
+    def test_file_changed_since_shown_is_not_stamped(self, tmp_path):
+        path = _req(tmp_path / "requirements", "REQ-A-1")
+        entry = _shown(path)
+        _edit(path, "Do the thing.", "Do something the operator never read.")
+        edited = path.read_text(encoding="utf-8")
+        result = json.loads(approve_reqs([entry]))
+        assert result["ok"] is False
+        assert result["approved"] == []
+        assert "changed since it was shown" in result["errors"][0]
+        assert path.read_text(encoding="utf-8") == edited
+
+    def test_entry_without_expected_hash_is_an_error(self, tmp_path):
+        path = _req(tmp_path / "requirements", "REQ-A-1")
+        result = json.loads(approve_reqs([{"path": str(path)}]))
+        assert result["ok"] is False
+        assert "approved:" not in path.read_text(encoding="utf-8")
+
     def test_missing_file_is_an_error_and_others_are_still_stamped(self, tmp_path):
         good = _req(tmp_path / "requirements", "REQ-A-1")
-        result = json.loads(approve_reqs([str(tmp_path / "nope.md"), str(good)]))
+        missing = {"path": str(tmp_path / "nope.md"), "expected_hash": "sha256:0"}
+        result = json.loads(approve_reqs([missing, _shown(good)]))
         assert result["ok"] is False
         assert len(result["errors"]) == 1
         assert [a["id"] for a in result["approved"]] == ["REQ-A-1"]
@@ -122,9 +204,76 @@ class TestApproval:
     def test_file_without_frontmatter_is_an_error(self, tmp_path):
         path = tmp_path / "REQ-X.md"
         path.write_text("## Requirement\nNo frontmatter.\n", encoding="utf-8")
-        result = json.loads(approve_reqs([str(path)]))
+        result = json.loads(approve_reqs([{"path": str(path), "expected_hash": "sha256:0"}]))
         assert result["ok"] is False
         assert path.read_text(encoding="utf-8") == "## Requirement\nNo frontmatter.\n"
+
+    def test_non_mapping_frontmatter_is_an_error_and_never_written(self, tmp_path):
+        path = tmp_path / "REQ-X.md"
+        original = "---\n- just\n- a list\n---\n\n## Requirement\nDo it.\n"
+        path.write_text(original, encoding="utf-8")
+        check = json.loads(check_req_approval(str(path)))
+        assert check["ok"] is False
+        assert "not a mapping" in check["errors"][0]
+        result = json.loads(approve_reqs([{"path": str(path), "expected_hash": "sha256:0"}]))
+        assert result["ok"] is False
+        assert json.loads(set_req_status(str(path), "done"))["ok"] is False
+        assert path.read_text(encoding="utf-8") == original
+
+    @pytest.mark.skipif(
+        sys.platform == "win32" or (hasattr(os, "geteuid") and os.geteuid() == 0),
+        reason="needs POSIX permissions enforced for a non-root user",
+    )
+    def test_unwritable_file_is_an_error_and_the_batch_continues(self, tmp_path):
+        # The write replaces the file through its directory, so the
+        # directory is made read-only along with the file.
+        locked_dir = tmp_path / "locked"
+        locked = _req(locked_dir, "REQ-A-1")
+        good = _req(tmp_path / "requirements", "REQ-A-2")
+        entries = [_shown(locked), _shown(good)]
+        original = locked.read_bytes()
+        locked.chmod(0o444)
+        locked_dir.chmod(0o555)
+        try:
+            result = json.loads(approve_reqs(entries))
+            status = json.loads(set_req_status(str(locked), "done"))
+        finally:
+            locked_dir.chmod(0o755)
+            locked.chmod(0o644)
+        assert result["ok"] is False
+        assert len(result["errors"]) == 1
+        assert str(locked) in result["errors"][0]
+        assert "could not write" in result["errors"][0]
+        assert [a["id"] for a in result["approved"]] == ["REQ-A-2"]
+        assert status["ok"] is False
+        assert "could not write" in status["errors"][0]
+        assert locked.read_bytes() == original
+
+
+class TestUnsafeRewrite:
+    def _assert_refused(self, path: Path, result: dict, original: bytes) -> None:
+        assert result["ok"] is False
+        assert str(path) in result["errors"][0]
+        assert "could not rewrite" in result["errors"][0]
+        assert path.read_bytes() == original
+
+    def test_flow_style_frontmatter_is_refused_and_untouched(self, tmp_path):
+        path = tmp_path / "REQ-A-1.md"
+        path.write_text("---\n{id: REQ-A-1, status: pending}\n---\n\nDo it.\n", encoding="utf-8")
+        original = path.read_bytes()
+        self._assert_refused(path, json.loads(set_req_status(str(path), "done")), original)
+        self._assert_refused(path, json.loads(approve_reqs([_shown(path)])), original)
+
+    def test_duplicate_key_is_refused_and_untouched(self, tmp_path):
+        path = _req(tmp_path / "requirements", "REQ-A-1")
+        _edit(
+            path,
+            "status: pending\n",
+            "status: pending\napproved: sha256:old\nstatus: in_progress\napproved: sha256:older\n",
+        )
+        original = path.read_bytes()
+        self._assert_refused(path, json.loads(set_req_status(str(path), "done")), original)
+        self._assert_refused(path, json.loads(approve_reqs([_shown(path)])), original)
 
 
 class TestSetStatus:
@@ -135,6 +284,50 @@ class TestSetStatus:
         assert "status: done\n" in text
         assert "complexity: medium              # optional: low | medium | high\n" in text
         assert text.endswith("## Requirement\nDo the thing.\n")
+
+    def test_reapproval_replaces_a_wrapped_stamp_whole(self, tmp_path):
+        path = _req(tmp_path / "requirements", "REQ-A-1")
+        _edit(path, "status: pending\n", "status: pending\napproved:\n  sha256:abc\n")
+        assert json.loads(check_req_approval(str(path)))["state"] == "stale"
+        approve_reqs([_shown(path)])
+        text = path.read_text(encoding="utf-8")
+        assert text.count("approved:") == 1
+        assert "sha256:abc" not in text
+        assert json.loads(check_req_approval(str(path)))["state"] == "approved"
+
+    def test_replaces_a_wrapped_status_whole(self, tmp_path):
+        path = _req(tmp_path / "requirements", "REQ-A-1")
+        _edit(path, "status: pending\n", "status:\n  pending\n")
+        assert json.loads(set_req_status(str(path), "done"))["ok"] is True
+        text = path.read_text(encoding="utf-8")
+        assert text.count("status:") == 1
+        assert "status: done\ncomplexity: medium" in text
+        assert "  pending" not in text
+
+    def test_keeps_crlf_line_endings(self, tmp_path):
+        path = _req(tmp_path / "requirements", "REQ-A-1")
+        path.write_bytes(path.read_bytes().replace(b"\n", b"\r\n"))
+        assert json.loads(set_req_status(str(path), "done"))["ok"] is True
+        data = path.read_bytes()
+        assert b"status: done\r\n" in data
+        assert data.count(b"\n") == data.count(b"\r\n")
+
+    def test_crlf_round_trips_byte_for_byte(self, tmp_path):
+        path = _req(tmp_path / "requirements", "REQ-A-1")
+        path.write_bytes(path.read_bytes().replace(b"\n", b"\r\n"))
+        original = path.read_bytes()
+        assert json.loads(set_req_status(str(path), "done"))["ok"] is True
+        assert json.loads(set_req_status(str(path), "pending"))["ok"] is True
+        assert path.read_bytes() == original
+        digest = json.loads(approve_reqs([_shown(path)]))["approved"][0]["hash"]
+        closing = b"---\r\n\r\n"
+        stamp = f"approved: {digest}\r\n".encode()
+        assert path.read_bytes() == original.replace(closing, stamp + closing, 1)
+
+    def test_cancelled_is_a_status(self, tmp_path):
+        path = _req(tmp_path / "requirements", "REQ-A-1")
+        assert json.loads(set_req_status(str(path), "cancelled"))["ok"] is True
+        assert "status: cancelled\n" in path.read_text(encoding="utf-8")
 
     def test_rejects_unknown_status(self, tmp_path):
         path = _req(tmp_path / "requirements", "REQ-A-1")
@@ -152,6 +345,25 @@ class TestNextReadyReq:
         assert result["ok"] is True
         assert result["next"]["id"] == "REQ-A-1"
         assert result["gates"] == DEFAULT_GATES
+
+    def test_ties_and_missing_priorities_use_natural_id_order(self, tmp_path):
+        req_dir = tmp_path / "requirements"
+        _req(req_dir, "REQ-A-10", priority=1)
+        _req(req_dir, "REQ-A-2", priority=1)
+        result = json.loads(next_ready_req(str(_kitt_yml(tmp_path))))
+        assert result["next"]["id"] == "REQ-A-2"
+        for name in ("REQ-A-10", "REQ-A-2"):
+            _edit(req_dir / f"{name}.md", "priority: 1\n", "")
+        result = json.loads(next_ready_req(str(_kitt_yml(tmp_path))))
+        assert result["next"]["id"] == "REQ-A-2"
+
+    def test_non_integer_priority_is_a_warning_and_sorts_as_missing(self, tmp_path):
+        req_dir = tmp_path / "requirements"
+        _req(req_dir, "REQ-A-1", priority="high")
+        _req(req_dir, "REQ-A-2", priority=5)
+        result = json.loads(next_ready_req(str(_kitt_yml(tmp_path))))
+        assert result["next"]["id"] == "REQ-A-2"
+        assert any("REQ-A-1" in w and "priority" in w for w in result["warnings"])
 
     def test_unmet_dependency_blocks(self, tmp_path):
         req_dir = tmp_path / "requirements"
@@ -180,11 +392,8 @@ class TestNextReadyReq:
         _req(req_dir, "REQ-A-1", priority=1)
         stale = _req(req_dir, "REQ-A-2", priority=2)
         approved = _req(req_dir, "REQ-A-3", priority=3)
-        approve_reqs([str(stale), str(approved)])
-        stale.write_text(
-            stale.read_text(encoding="utf-8").replace("Do the thing.", "Edited."),
-            encoding="utf-8",
-        )
+        approve_reqs([_shown(stale), _shown(approved)])
+        _edit(stale, "Do the thing.", "Edited.")
         result = json.loads(next_ready_req(str(_kitt_yml(tmp_path, PRE_APPROVED))))
         assert result["next"]["id"] == "REQ-A-3"
         assert [(a["id"], a["state"]) for a in result["awaiting_approval"]] == [
@@ -205,6 +414,14 @@ class TestNextReadyReq:
         assert result["ok"] is False
         assert "jira" in result["errors"][0]
 
+    def test_blank_source_is_local(self, tmp_path):
+        _req(tmp_path / "requirements", "REQ-A-1")
+        path = tmp_path / "kitt.yml"
+        path.write_text("project:\n  slug: demo\nrequirements:\n  source:\n", encoding="utf-8")
+        result = json.loads(next_ready_req(str(path)))
+        assert result["ok"] is True
+        assert result["next"]["id"] == "REQ-A-1"
+
     def test_bad_gate_value_is_an_error(self, tmp_path):
         _req(tmp_path / "requirements", "REQ-A-1")
         block = "crew:\n  gates:\n    req_review: skip\n"
@@ -217,6 +434,192 @@ class TestNextReadyReq:
         result = json.loads(next_ready_req(str(_kitt_yml(tmp_path))))
         assert result["next"] is None
         assert any("REQ-Z-9" in w for w in result["warnings"])
+
+    def test_dependency_on_cancelled_is_blocked(self, tmp_path):
+        req_dir = tmp_path / "requirements"
+        _req(req_dir, "REQ-A-1", status="cancelled")
+        _req(req_dir, "REQ-A-2", priority=2, depends_on="[REQ-A-1]")
+        result = json.loads(next_ready_req(str(_kitt_yml(tmp_path))))
+        assert result["next"] is None
+        assert result["cancelled"] == ["REQ-A-1"]
+        assert result["blocked"] == [{"id": "REQ-A-2", "waiting_on": ["REQ-A-1"]}]
+
+    def test_in_progress_and_cancelled_are_listed(self, tmp_path):
+        req_dir = tmp_path / "requirements"
+        _req(req_dir, "REQ-A-1", status="in_progress")
+        _req(req_dir, "REQ-A-2", status="cancelled")
+        _req(req_dir, "REQ-A-3", status="done")
+        result = json.loads(next_ready_req(str(_kitt_yml(tmp_path))))
+        assert result["ok"] is True
+        assert result["next"] is None
+        assert result["in_progress"] == ["REQ-A-1"]
+        assert result["cancelled"] == ["REQ-A-2"]
+        assert result["done"] == ["REQ-A-3"]
+
+    def test_unrecognized_status_is_invalid(self, tmp_path):
+        req_dir = tmp_path / "requirements"
+        for n, status in enumerate(("Pending", "todo", "finished"), start=1):
+            _req(req_dir, f"REQ-A-{n}", status=status)
+        result = json.loads(next_ready_req(str(_kitt_yml(tmp_path))))
+        assert result["ok"] is True
+        assert result["next"] is None
+        assert [i["id"] for i in result["invalid"]] == ["REQ-A-1", "REQ-A-2", "REQ-A-3"]
+        assert "Pending" in result["invalid"][0]["reason"]
+
+    def test_missing_status_is_invalid(self, tmp_path):
+        req_dir = tmp_path / "requirements"
+        req_dir.mkdir()
+        (req_dir / "REQ-A-1.md").write_text("---\nid: REQ-A-1\n---\n\nDo it.\n", encoding="utf-8")
+        result = json.loads(next_ready_req(str(_kitt_yml(tmp_path))))
+        assert result["next"] is None
+        assert result["invalid"] == [
+            {"id": "REQ-A-1", "path": str(req_dir / "REQ-A-1.md"), "reason": "no `status`"}
+        ]
+
+    def test_unparseable_frontmatter_is_invalid(self, tmp_path):
+        req_dir = tmp_path / "requirements"
+        req_dir.mkdir()
+        path = req_dir / "REQ-A-1.md"
+        path.write_text(
+            "---\nid: REQ-A-1\ntitle: Login: email and password\nstatus: pending\n---\n\nDo it.\n",
+            encoding="utf-8",
+        )
+        result = json.loads(next_ready_req(str(_kitt_yml(tmp_path))))
+        assert result["next"] is None
+        assert [(i["id"], i["path"]) for i in result["invalid"]] == [("REQ-A-1", str(path))]
+        assert "malformed frontmatter" in result["invalid"][0]["reason"]
+        assert not any("REQ-A-1" in w for w in result["warnings"])
+
+    def test_filename_that_differs_from_the_id_is_invalid(self, tmp_path):
+        req_dir = tmp_path / "requirements"
+        first = _req(req_dir, "REQ-A-1", priority=2)
+        copy = req_dir / "REQ-A-0-copy.md"
+        copy.write_text(
+            first.read_text(encoding="utf-8").replace("priority: 2", "priority: 1"),
+            encoding="utf-8",
+        )
+        result = json.loads(next_ready_req(str(_kitt_yml(tmp_path))))
+        assert result["next"]["path"] == str(first)
+        assert [(i["id"], i["path"]) for i in result["invalid"]] == [("REQ-A-0-copy", str(copy))]
+        assert "REQ-A-1.md" in result["invalid"][0]["reason"]
+
+    def test_dependency_on_an_invalid_requirement_blocks_without_an_unknown_warning(self, tmp_path):
+        req_dir = tmp_path / "requirements"
+        _req(req_dir, "REQ-A-1", status="Done")
+        _req(req_dir, "REQ-A-2", depends_on="[REQ-A-1]")
+        result = json.loads(next_ready_req(str(_kitt_yml(tmp_path))))
+        assert result["next"] is None
+        assert result["blocked"] == [{"id": "REQ-A-2", "waiting_on": ["REQ-A-1"]}]
+        assert not any("unknown" in w for w in result["warnings"])
+
+    @pytest.mark.parametrize("readme", ["README.md", "readme.md"])
+    def test_readme_and_underscore_files_are_ignored(self, tmp_path, readme):
+        req_dir = tmp_path / "requirements"
+        _req(req_dir, "REQ-A-1")
+        (req_dir / readme).write_text("# Requirements\n", encoding="utf-8")
+        (req_dir / "_TEMPLATE.md").write_text(
+            "---\nid: REQ-<KEY>-<n>\nstatus: pending\n---\n", encoding="utf-8"
+        )
+        (req_dir / "_notes.md").write_text("Loose notes.\n", encoding="utf-8")
+        result = json.loads(next_ready_req(str(_kitt_yml(tmp_path))))
+        assert result["ok"] is True
+        assert result["next"]["id"] == "REQ-A-1"
+        assert result["invalid"] == []
+        assert result["warnings"] == []
+        names = sorted(Path(p).name for p in result["ignored"])
+        assert names == sorted([readme, "_TEMPLATE.md", "_notes.md"])
+
+    def test_a_well_formed_file_is_valid(self, tmp_path):
+        path = _req(tmp_path / "requirements", "REQ-A-1")
+        result = json.loads(next_ready_req(str(_kitt_yml(tmp_path))))
+        assert result["ok"] is True
+        assert result["next"] == {
+            "id": "REQ-A-1",
+            "path": str(path),
+            "title": "REQ-A-1 title",
+            "priority": 1,
+        }
+        assert result["invalid"] == []
+        assert result["ignored"] == []
+        assert result["warnings"] == []
+
+    def _invalid_for(self, tmp_path: Path, name: str, data: bytes) -> dict:
+        req_dir = tmp_path / "requirements"
+        req_dir.mkdir(exist_ok=True)
+        path = req_dir / name
+        path.write_bytes(data)
+        result = json.loads(next_ready_req(str(_kitt_yml(tmp_path))))
+        assert result["next"] is None
+        assert result["warnings"] == []
+        assert [(i["id"], i["path"]) for i in result["invalid"]] == [(path.stem, str(path))]
+        return result["invalid"][0]
+
+    def test_unclosed_frontmatter_is_invalid(self, tmp_path):
+        entry = self._invalid_for(
+            tmp_path, "REQ-A-1.md", b"---\nid: REQ-A-1\nstatus: pending\n\nDo it.\n"
+        )
+        assert "never closed" in entry["reason"]
+
+    def test_no_frontmatter_is_invalid(self, tmp_path):
+        entry = self._invalid_for(tmp_path, "index.md", b"# Index\n")
+        assert "no YAML frontmatter" in entry["reason"]
+
+    def test_non_utf8_bytes_are_invalid(self, tmp_path):
+        entry = self._invalid_for(
+            tmp_path, "REQ-A-1.md", b"---\nid: REQ-A-1\nstatus: pending\n---\n\nCaf\xe9\n"
+        )
+        assert "UTF-8" in entry["reason"]
+
+    def test_misspelt_id_key_is_invalid(self, tmp_path):
+        entry = self._invalid_for(
+            tmp_path, "REQ-A-1.md", b"---\nID: REQ-A-1\nstatus: pending\n---\n\nDo it.\n"
+        )
+        assert "no `id`" in entry["reason"]
+
+    def test_non_string_id_is_invalid(self, tmp_path):
+        entry = self._invalid_for(
+            tmp_path, "42.md", b"---\nid: 42\nstatus: pending\n---\n\nDo it.\n"
+        )
+        assert "non-empty string" in entry["reason"]
+
+    def test_empty_local_path_uses_the_default_directory(self, tmp_path):
+        _req(tmp_path / "requirements", "REQ-A-1")
+        path = tmp_path / "kitt.yml"
+        path.write_text(
+            "project:\n  slug: demo\nrequirements:\n  source: local\n  local:\n    path: ''\n",
+            encoding="utf-8",
+        )
+        result = json.loads(next_ready_req(str(path)))
+        assert result["ok"] is True
+        assert result["next"]["id"] == "REQ-A-1"
+
+    @pytest.mark.parametrize(
+        "section",
+        [
+            "requirements: local\n",
+            "requirements:\n  - local\n",
+            "requirements:\n  source: local\n  local: requirements\n",
+            "requirements:\n  source: local\n  local:\n    - path: requirements\n",
+        ],
+    )
+    def test_non_mapping_requirements_section_is_an_error(self, tmp_path, section):
+        _req(tmp_path / "requirements", "REQ-A-1")
+        path = tmp_path / "kitt.yml"
+        path.write_text("project:\n  slug: demo\n" + section, encoding="utf-8")
+        result = json.loads(next_ready_req(str(path)))
+        assert result["ok"] is False
+        assert result["next"] is None
+        assert "must be a mapping" in result["errors"][0]
+
+    def test_non_string_local_path_is_an_error(self, tmp_path):
+        path = tmp_path / "kitt.yml"
+        path.write_text(
+            "project:\n  slug: demo\nrequirements:\n  source: local\n  local:\n    path: 3\n",
+            encoding="utf-8",
+        )
+        result = json.loads(next_ready_req(str(path)))
+        assert result["ok"] is False
+        assert "requirements.local.path" in result["errors"][0]
 
 
 class TestParseGates:

@@ -743,7 +743,7 @@ def propose_kitt_yml(detection_json: str, target_path: str) -> str:
     lines.append("")
     lines.append("crew:")
     lines.append("  gates:")
-    lines.append("    # TODO: pre_approved runs on REQs approved ahead with approve_reqs.")
+    lines.append("    # TODO: pre_approved runs on REQs you stamp ahead with approve-reqs.sh.")
     lines.append("    req_review: per_run")
     lines.append("    # TODO: orchestrator routes BLOCKERs by owner tag without you.")
     lines.append("    blocker_triage: operator")

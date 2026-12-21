@@ -28,7 +28,6 @@ def _reset_server_context():
 # ``create_app``.
 EXPECTED_TOOLS = [
     "append_learnings",
-    "approve_reqs",
     "check_mcp_servers_for_malware",
     "check_req_approval",
     "check_routing_evals",

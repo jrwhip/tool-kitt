@@ -801,6 +801,7 @@ dependencies = [
 
 [project.scripts]
 {SERVER_ENTRY_POINT} = "kitt.cli:serve"
+{CLI_PROG} = "kitt.cli:main"
 
 [build-system]
 requires = ["hatchling"]
@@ -977,8 +978,9 @@ def _write_server_bundle(
       template is as dead as one in a skill body. Role tokens are
       resolved too, although the wheel install serves these files raw,
       so ``tests/test_roles.py`` (T7) keeps tokens out of them.
-    * ``server/pyproject.toml`` - runtime dependencies and the
-      ``kitt-serve`` entry point.
+    * ``server/pyproject.toml`` - runtime dependencies, the
+      ``kitt-serve`` entry point the MCP launch runs, and the ``kitt``
+      command line the operator's ``scripts/approve-reqs.sh`` runs.
     * ``server/uv.lock`` - the pinned resolution of those dependencies,
       produced by ``uv lock`` (see :data:`SERVER_LOCK_NAME`).
     """

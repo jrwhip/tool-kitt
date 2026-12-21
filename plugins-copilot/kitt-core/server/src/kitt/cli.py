@@ -11,6 +11,7 @@ Usage:
     kitt build-plugins --out plugins --marketplace-root .   # hosted from this repo
     kitt learnings append --entry-file -   # Append a LEARNINGS entry
     kitt learnings search --req-id REQ-1   # Retrieve relevant entries
+    kitt approve-reqs PATH[@sha256:HEX]... # Operator approves requirement files
     kitt --version                   # Show version
 
 Pack installation is not part of this surface. The prior toolset
@@ -222,6 +223,30 @@ def build_parser() -> argparse.ArgumentParser:
         help="REQ summary for the optional semantic pass",
     )
 
+    approve_parser = subparsers.add_parser(
+        "approve-reqs",
+        parents=[common],
+        help="Show requirement files and record the operator's approval of each",
+        description=(
+            "Print each requirement file verbatim and its current hash, then "
+            "stamp `approved: sha256:<hex>` into its frontmatter. PATH@HASH "
+            "stamps only if the file still hashes to HASH; a bare PATH "
+            "approves the text just printed. Exits non-zero if any file "
+            "was not approved."
+        ),
+    )
+    approve_parser.add_argument(
+        "reqs",
+        nargs="+",
+        metavar="PATH[@sha256:HEX]",
+        help="Requirement file, relative to the current directory or absolute",
+    )
+    approve_parser.add_argument(
+        "--dry-run",
+        action="store_true",
+        help="Print and report without stamping any file",
+    )
+
     return parser
 
 
@@ -295,6 +320,78 @@ def _run_build_plugins(args: argparse.Namespace) -> int:
     return 0
 
 
+def _split_req_arg(arg: str) -> tuple[Path, str | None]:
+    """``PATH`` or ``PATH@sha256:<hex>`` as an absolute path and the given hash."""
+    from .tools.crew_reqs import HASH_PREFIX
+
+    raw, sep, digest = arg.rpartition("@" + HASH_PREFIX)
+    if not sep:
+        raw, expected = arg, None
+    else:
+        expected = HASH_PREFIX + digest
+    return Path(raw).expanduser().resolve(), expected
+
+
+def _run_approve_reqs(args: argparse.Namespace) -> int:
+    """Show each requirement in full, then stamp the text that was shown.
+
+    The hash printed is computed from the very text printed, and a bare
+    PATH passes that hash to :func:`~kitt.tools.crew_reqs.approve_reqs`
+    as ``expected_hash``, so an edit landing between the showing and
+    the stamp is refused rather than approved.
+    """
+    import json
+
+    from .tools import crew_reqs
+
+    results: list[tuple[str, bool]] = []
+    for arg in args.reqs:
+        path, given = _split_req_arg(arg)
+        try:
+            text = path.read_bytes().decode("utf-8")
+        except (OSError, UnicodeDecodeError) as e:
+            results.append((f"error: requirement {path}: cannot read: {e}", False))
+            continue
+        req = crew_reqs._parse_req(path, text)
+        if isinstance(req, crew_reqs._ReqError):
+            results.append((f"error: {req.message}", False))
+            continue
+        current = crew_reqs.requirement_hash(req.frontmatter, req.body)
+        req_id = str(req.frontmatter.get("id") or path.stem)
+
+        print(f"==> {path}")
+        print(text, end="" if text.endswith("\n") else "\n")
+        print(f"current hash: {current}")
+        print()
+
+        expected = given or current
+        if args.dry_run:
+            if expected == current:
+                results.append((f"would approve {req_id} {current}", True))
+            else:
+                results.append(
+                    (
+                        f"error: requirement {path} does not match the given hash "
+                        f"(given {expected}, now {current}); not approved",
+                        False,
+                    )
+                )
+            continue
+
+        outcome = json.loads(
+            crew_reqs.approve_reqs([{"path": str(path), "expected_hash": expected}])
+        )
+        if outcome["approved"]:
+            stamped = outcome["approved"][0]
+            results.append((f"approved {stamped['id']} {stamped['hash']}", True))
+        else:
+            results.extend((f"error: {message}", False) for message in outcome["errors"])
+
+    for line, ok in results:
+        print(line, file=sys.stdout if ok else sys.stderr)
+    return 0 if all(ok for _, ok in results) else 1
+
+
 def serve() -> int:
     """Run the MCP server. Entry point of the bundled ``kitt-serve`` script.
 
@@ -343,6 +440,9 @@ def main(argv: list[str] | None = None) -> int:
 
     if args.subcommand == "learnings":
         return _run_learnings(args)
+
+    if args.subcommand == "approve-reqs":
+        return _run_approve_reqs(args)
 
     if args.subcommand == "provider-drift":
         from .provider_drift import run as run_provider_drift

@@ -111,10 +111,10 @@ Crew pack. Optional. Decides which model each crew role runs on, per requirement
 
 The orchestrator calls the resolver twice per run: once before the scout, with the requirement file, so the scout's own model is known; and once after the contract validates, with the contract path, so the coder, tester, and auditor get the final answer. The tool is deterministic and read-only. A malformed section is an error that stops the run; it never falls back silently.
 
-**Operator gates.** Both are set here, per project, and never in session, so the choice is committed and reviewable. With the defaults every crew run is attended at both points.
+**Operator gates.** Both are set here, per project, and never in session, so the choice is committed and reviewable. With the defaults every crew run is attended at both points. Only the operator records a REQ approval, from the terminal with `approve-reqs.sh`, which the `kitt-core` plugin ships (it runs `kitt approve-reqs`); the crew reads approvals and never writes one. The stamp records the operator's approval; it is not a security boundary against a process that can edit the files.
 
-- `req_review: per_run`: the operator approves each REQ when its crew run starts. Approving also stamps the REQ file through `approve_reqs`, the same stamp `pre_approved` reads, so the approval carries forward.
-- `req_review: pre_approved`: the operator reads and approves a batch of REQs in advance, and the `approve_reqs` MCP tool writes `approved: sha256:<hex>` into each REQ's frontmatter. The hash covers the text below the frontmatter, so a `status:` change keeps the approval and any edit to the requirement voids it. A run proceeds on a REQ whose stamp is current; a stale or missing stamp runs the normal review gate. With `requirements.source: jira` there is no frontmatter to stamp, so the review gate runs per REQ whatever this field says.
+- `req_review: per_run`: the operator approves each REQ when its crew run starts, and the run proceeds; nothing is written to the REQ. The orchestrator may offer the `approve-reqs.sh` line so the operator can stamp the approval for later `pre_approved` runs.
+- `req_review: pre_approved`: the operator reads and approves a batch of REQs in advance, and `approve-reqs.sh` writes `approved: sha256:<hex>` into each REQ's frontmatter. The hash covers the whole REQ except its `status` and `approved` fields, so a `status:` change keeps the approval and any other edit, to the frontmatter or the body, voids it. Given `<path>@<hash>`, the script stamps a file only when it still hashes to that value, the one `check_req_approval` returned when the operator was shown it; given a bare path, it prints the file and stamps the text it printed. A run proceeds on a REQ whose stamp is current; a stale or missing stamp runs the normal review gate. With `requirements.source: jira` there is no frontmatter to stamp, so the review gate runs per REQ whatever this field says.
 - `blocker_triage: operator`: a BLOCKED audit stops for the operator to assign each blocker.
 - `blocker_triage: orchestrator`: the orchestrator routes each BLOCKER by the `owner:` tag the auditor gives it (`coder`, `tester`, `scout`, `spec`, `operator`). A BLOCKER tagged `operator`, one with no tag, a `spec` finding while `spec_writes` is off, and a finding that survives two fix cycles all go to the operator.
 
@@ -122,12 +122,12 @@ No setting here turns off designer baseline approval or the audit. A gate key or
 
 ## Section: `requirements`
 
-Pack-agnostic. Tells the orchestrator where the active REQ body comes from at crew dispatch. Absent section defaults to `source: local` with `local.path: requirements`, so existing projects predating this field keep working unchanged. Read by `stack_detect.py`'s `_summarize_kitt_yml`; generated (with the same default) by `propose_kitt_yml`.
+Pack-agnostic. Tells the orchestrator where the active REQ body comes from at crew dispatch. Absent section defaults to `source: local` with `local.path: requirements`, so existing projects predating this field keep working unchanged. A `requirements` section, or a `requirements.local`, that is present but not a mapping is an error. Read by `stack_detect.py`'s `_summarize_kitt_yml`; generated (with the same default) by `propose_kitt_yml`.
 
 | Field | Required | Type | Notes |
 |---|---|---|---|
 | `source` | optional | string | `local` or `jira`. Defaults to `local` when the whole `requirements` section, or this field, is absent. |
-| `local.path` | optional | string | Directory of `<REQ-ID>.md` files, relative to this `kitt.yml`. Defaults to `requirements` when `source: local` and the field is omitted. Read only when `source: local`. |
+| `local.path` | optional | string | Directory of REQ files, relative to this `kitt.yml`. Every `*.md` directly in it is a REQ named `<id>.md`, except `README.md` (any case) and files whose name starts with `_` (templates, notes), which a backlog run ignores. A backlog run reports any other file that does not validate as a REQ as invalid and never runs it. Defaults to `requirements` when `source: local` and the field is omitted or empty; a non-string value is an error. Read only when `source: local`. |
 | `jira.project_key` | optional | string | Optional sanity check against the configured Jira project. Read only when `source: jira`. |
 | `jira.cloud_id` | not read | string | If present under `jira`, it is silently ignored. The Atlassian site is resolved at runtime via the Atlassian MCP's `getAccessibleAtlassianResources` call, not stored here; it is machine-level state, not project-level. **(not read by current tooling)** |
 
