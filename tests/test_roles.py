@@ -477,6 +477,7 @@ NON_ARTIFACT_TOKENS: dict[str, str] = {
     "kitt-eval": "the git author name in evals/golden-req-3/prepare-run.sh",
     "kitt-skill-guard-v1": "the skill-guard scanner version string",
     "kitt-osv-check": "the OSV checker User-Agent",
+    "kitt-approval-guard": "Copilot hook file stem, .github/hooks/kitt-approval-guard.json",
     "kitt-capture-skill-trigger": (
         "Copilot hook file stem, .github/hooks/kitt-capture-skill-trigger.json"
     ),
@@ -503,11 +504,12 @@ Python code constructs ``Skill(...)`` objects of its own."""
 LEDGER_FILES = {CATALOG_ROOT / "artifacts.yaml", CATALOG_ROOT / "roles.yaml"}
 
 _NAME = r"kitt-[a-z0-9]+(?:-[a-z0-9]+)*"
-KITT_NAME_RE = re.compile(rf"(?<![\w.-])(?P<slash>/)?(?P<name>{_NAME})(?![\w-]|\*)")
+KITT_NAME_RE = re.compile(rf"(?<![\w.*-])(?P<slash>/)?(?P<name>{_NAME})(?![\w-]|\*)")
 """A kitt-shaped name, optionally slash-invoked. Not preceded by a path
 character, so ``.kitt-generated`` and ``mcp__plugin_kitt-core_...`` are
-not names; not followed by ``*``/``-*``, so ``/kitt-create-*`` is a glob
-over names rather than one. ``skills/kitt-x/`` matches as a bare name."""
+not names, and ``cache/*/kitt-core/`` is a path, not an invocation;
+not followed by ``*``/``-*``, so ``/kitt-create-*`` is a glob over names
+rather than one. ``skills/kitt-x/`` matches as a bare name."""
 
 SKILL_CALL_RE = re.compile(r"Skill\(\s*[\"']?(?P<name>[^\s\"')]+)")
 SUBAGENT_RE = re.compile(r"subagent_type\s*=\s*[\"']?(?P<name>[\w-]+)")

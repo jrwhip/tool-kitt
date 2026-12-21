@@ -3,8 +3,11 @@
 #
 # Unattended-run loop for long AI CLI sessions. Detects rate-limit exits,
 # waits for the reset window, and resumes automatically. Stops and notifies
-# when the CLI is asking for human input. Otherwise exits with an informative
-# code for supervised review.
+# when the crew has recorded a stop (a BLOCKED audit, an escalation to a
+# person, or a finished backlog), when a session ends with the auditor's
+# BLOCKED verdict in its output (unless the project's kitt.yml sets
+# orchestrator blocker triage), or when the CLI is asking for human input.
+# Otherwise exits with an informative code for supervised review.
 #
 # Primary use case: long-running migration crews (legacy-migration pack's
 # scout to coder to tester to auditor loop, or any other multi-hour agent
@@ -18,7 +21,8 @@
 # ------------------------------------------------------------------------------
 # Required environment variables
 # ------------------------------------------------------------------------------
-#   WORK_DIR        Absolute path to the project the agents are working on.
+#   WORK_DIR        Path to the project the agents are working on. A relative
+#                   path is resolved against the directory autorun starts in.
 #                   The script will cd into this directory before launching
 #                   the CLI.
 #
@@ -37,9 +41,9 @@
 # ------------------------------------------------------------------------------
 # Optional environment variables (output matching)
 # ------------------------------------------------------------------------------
-#   RATE_LIMIT_PATTERN  Extended regex applied to the tail of SESSION_OUTPUT
-#                       to detect rate-limit exits. Defaults match Claude
-#                       Code's phrasing.
+#   RATE_LIMIT_PATTERN  Extended regex applied to the last 100 lines of
+#                       SESSION_OUTPUT to detect rate-limit exits. Defaults
+#                       match Claude Code's phrasing.
 #                       Default: "You've hit your limit|resets [0-9]+[ap]m"
 #
 #   RESET_TIME_PATTERN  Extended regex matching the reset-time token itself.
@@ -53,13 +57,18 @@
 #                       takes precedence.
 #                       Default matches Claude Code's common question phrases.
 #
-#   BLOCKED_PATTERN     Extended regex applied to the tail of SESSION_OUTPUT
-#                       to detect a BLOCKED audit verdict before resuming.
-#                       On match the script exits 3 instead of resuming, so
-#                       the loop never plows past a gate the auditor closed.
-#                       The default matches the crew auditor's verdict line
-#                       ("## PR Readiness Verdict: BLOCKED") without matching
-#                       UNBLOCKED.
+#   BLOCKED_PATTERN     Extended regex applied to the last 100 lines of
+#                       SESSION_OUTPUT to detect a BLOCKED audit verdict. On
+#                       match the script exits 3 instead of resuming, so the
+#                       loop never plows past a gate the auditor closed. The
+#                       check runs before rate-limit detection. It is skipped
+#                       when KITT_YML sets crew.gates.blocker_triage to
+#                       "orchestrator": there the orchestrator routes a
+#                       BLOCKED verdict back to the crew and keeps working,
+#                       and the crew records every stop that needs a person
+#                       in CREW_STOP_FILE. The default matches the crew
+#                       auditor's verdict line ("## PR Readiness Verdict:
+#                       BLOCKED") without matching UNBLOCKED.
 #                       Default: "PR Readiness Verdict: *BLOCKED"
 #
 # ------------------------------------------------------------------------------
@@ -71,12 +80,36 @@
 #   LOG_FILE        Combined stdout/stderr log for the autorun loop.
 #                   Default: $SCRIPT_DIR/autorun_YYYYMMDD.log
 #
-#   SESSION_OUTPUT  File that captures the tail of the most recent session,
-#                   used by rate-limit and user-input detection.
+#   SESSION_OUTPUT  File that captures the output of the most recent session,
+#                   used by the output-matching checks (rate limit, BLOCKED
+#                   verdict, needs input).
 #                   Default: $SCRIPT_DIR/.last_session_output.txt
 #
+#   CREW_STOP_FILE  The crew's stop record. The crew orchestrator writes it
+#                   (the record_crew_stop tool) when it stops for a person or
+#                   finishes a backlog, as JSON whose "state" is blocked,
+#                   escalated, or complete, and deletes it (clear_crew_stop)
+#                   when it takes up work again. The script never deletes
+#                   it: while it exists, autorun exits on it before starting
+#                   a session and after each one. Override it only for an
+#                   orchestrator that records its stops elsewhere.
+#                   Default: $WORK_DIR/.kitt/crew-stop.json
+#
+#   KITT_YML        The project's kitt.yml, read once at start. A
+#                   crew.gates.blocker_triage of exactly "orchestrator"
+#                   turns off the BLOCKED_PATTERN check. Any other value, a
+#                   missing or malformed file, or a workspace-root kitt.yml
+#                   (which carries no crew gates) keeps the check. The file
+#                   is read as YAML with python3 and PyYAML, or PyYAML
+#                   through uv; with neither, a line
+#                   "blocker_triage: orchestrator" (any indentation, the
+#                   value bare or quoted, an optional trailing comment)
+#                   turns the check off.
+#                   Default: $WORK_DIR/kitt.yml
+#
 #   PROMPT_LOG      Optional prompt log file to append lifecycle entries to
-#                   (session resume, rate-limit, paused-for-input, etc).
+#                   (session resume, rate-limit, paused-for-input, crew stop,
+#                   etc).
 #                   When unset or empty, lifecycle logging is skipped.
 #                   Default: empty (disabled). Set to
 #                   "$WORK_DIR/PROMPT_LOG.md" to integrate with the
@@ -96,9 +129,23 @@
 #       something the heuristics didn't classify)
 #   2   CLI explicitly asked for human input; autorun paused, review
 #       the session output and respond manually
-#   3   Audit gate BLOCKED; session output matched BLOCKED_PATTERN, so
-#       autorun stopped instead of resuming past the auditor's verdict
+#   3   Audit gate BLOCKED; the stop record's state is "blocked", or session
+#       output matched BLOCKED_PATTERN outside orchestrator triage, so autorun
+#       stopped instead of resuming past the auditor's verdict
+#   4   Crew escalation; the stop record's state is "escalated", so the
+#       orchestrator stopped for a person. Read the reason in CREW_STOP_FILE
+#       or on the "## Crew Escalation:" line. A stop record whose state is
+#       unreadable or unknown also exits 4
+#   5   Backlog complete; the stop record's state is "complete"
 #   64  Usage error (WORK_DIR missing or not a directory)
+#
+# A stop record that exists before a session exits 3, 4, or 5 without
+# starting one: answer the crew in the session, which clears the record when
+# it resumes, then rerun autorun. After each session the checks run in this
+# order, and the first that applies decides the exit: Ctrl+C (0), the crew
+# stop record (3, 4, or 5), BLOCKED verdict in the output (3, skipped under
+# orchestrator triage), rate limit (wait and resume), needs input (2),
+# otherwise unclear (1).
 #
 # ------------------------------------------------------------------------------
 # Usage
@@ -116,6 +163,12 @@
 #   RATE_LIMIT_PATTERN="rate limit hit|try again in" \
 #   ./autorun.sh
 #
+# Backlog run: start the crew on the backlog in a session launched in the
+# project, answer its intake, then run the line below. It exits on the stop
+# the crew records (3, 4, or 5); after answering the crew in the session,
+# run it again:
+#   WORK_DIR=/path/to/project ./autorun.sh
+#
 # ------------------------------------------------------------------------------
 
 set -u
@@ -127,7 +180,7 @@ set -o pipefail
 
 if [ -z "${WORK_DIR:-}" ]; then
     echo "autorun.sh: WORK_DIR is required." >&2
-    echo "  Set WORK_DIR to the absolute path of the project the agents will work on." >&2
+    echo "  Set WORK_DIR to the path of the project the agents will work on." >&2
     echo "  Example: WORK_DIR=/Users/you/Projects/my-migration ./autorun.sh" >&2
     exit 64
 fi
@@ -136,6 +189,10 @@ if [ ! -d "$WORK_DIR" ]; then
     echo "autorun.sh: WORK_DIR does not exist or is not a directory: $WORK_DIR" >&2
     exit 64
 fi
+
+# Absolute from here on: every default below is derived from WORK_DIR, and the
+# script cds into it before the session runs.
+WORK_DIR="$(CDPATH= cd -- "$WORK_DIR" >/dev/null && pwd)"
 
 # ---- Defaults for optional variables -----------------------------------------
 
@@ -156,6 +213,53 @@ RATE_LIMIT_PATTERN="${RATE_LIMIT_PATTERN:-$DEFAULT_RATE_LIMIT_PATTERN}"
 RESET_TIME_PATTERN="${RESET_TIME_PATTERN:-[0-9]+[ap]m}"
 NEEDS_INPUT_PATTERN="${NEEDS_INPUT_PATTERN:-(what would you like|do you want me to|should I |how would you like|want me to proceed|shall I |please (clarify|provide|confirm|let me know)|which option|waiting for your|need your input)}"
 BLOCKED_PATTERN="${BLOCKED_PATTERN:-PR Readiness Verdict: *BLOCKED}"
+CREW_STOP_FILE="${CREW_STOP_FILE:-$WORK_DIR/.kitt/crew-stop.json}"
+KITT_YML="${KITT_YML:-$WORK_DIR/kitt.yml}"
+
+# Under orchestrator blocker triage a BLOCKED verdict in the output is routed
+# back to the crew, not a stop; the crew records every stop that needs a
+# person, so the output check is off. Anything else keeps it on.
+#
+# crew.gates.blocker_triage is read with a YAML parser: python3 with PyYAML,
+# or else PyYAML through uv. The script prints the value, or nothing when the
+# file is malformed or has no such key. With neither available, a
+# line "blocker_triage: orchestrator" (the value bare or quoted) anywhere in
+# the file stands in for it.
+READ_BLOCKER_TRIAGE='
+import sys
+import yaml
+try:
+    with open(sys.argv[1], encoding="utf-8") as f:
+        data = yaml.safe_load(f)
+except Exception:
+    data = None
+crew = data.get("crew") if isinstance(data, dict) else None
+gates = crew.get("gates") if isinstance(crew, dict) else None
+value = gates.get("blocker_triage") if isinstance(gates, dict) else None
+print(value if isinstance(value, str) else "")
+'
+blocker_triage() {
+    if command -v python3 >/dev/null 2>&1 && python3 -c 'import yaml' >/dev/null 2>&1; then
+        python3 -c "$READ_BLOCKER_TRIAGE" "$KITT_YML" 2>/dev/null
+    elif command -v uv >/dev/null 2>&1; then
+        uv run --quiet --no-project --with pyyaml python -c "$READ_BLOCKER_TRIAGE" "$KITT_YML" 2>/dev/null
+    else
+        return 1
+    fi
+}
+if [ ! -f "$KITT_YML" ]; then
+    CHECK_BLOCKED_OUTPUT=1
+elif BLOCKER_TRIAGE="$(blocker_triage)"; then
+    if [ "$BLOCKER_TRIAGE" = "orchestrator" ]; then
+        CHECK_BLOCKED_OUTPUT=0
+    else
+        CHECK_BLOCKED_OUTPUT=1
+    fi
+elif grep -qE "^[[:space:]]*blocker_triage:[[:space:]]*(orchestrator|'orchestrator'|\"orchestrator\")([[:space:]]|#|\$)" "$KITT_YML" 2>/dev/null; then
+    CHECK_BLOCKED_OUTPUT=0
+else
+    CHECK_BLOCKED_OUTPUT=1
+fi
 
 cd "$WORK_DIR" || { echo "Failed to cd to $WORK_DIR" >&2; exit 1; }
 
@@ -174,6 +278,13 @@ log "Prompt Log:        ${PROMPT_LOG:-(disabled)}"
 log "CLI Resume Cmd:    $CLI_RESUME_CMD"
 log "Resume Message:    \"$RESUME_MESSAGE\""
 log "Fallback Wait:     ${WAIT_TIME}s"
+log "Crew Stop File:    $CREW_STOP_FILE"
+log "kitt.yml:          $KITT_YML"
+if [ $CHECK_BLOCKED_OUTPUT -eq 1 ]; then
+    log "BLOCKED Output:    stops the loop"
+else
+    log "BLOCKED Output:    ignored (orchestrator blocker triage)"
+fi
 log "======================================"
 
 # Detect rate limit from the last session's output
@@ -223,6 +334,19 @@ calculate_wait_time() {
     fi
 
     echo $WAIT_TIME  # fallback
+}
+
+# The "state" value of the crew stop record, or nothing when the file has no
+# readable lowercase state. grep and sed, not jq, so the script needs nothing
+# beyond a POSIX userland.
+crew_stop_state() {
+    grep -o '"state": *"[a-z]*"' "$CREW_STOP_FILE" 2>/dev/null | head -1 | sed 's/.*"\([a-z]*\)"$/\1/'
+}
+
+# One string field of the crew stop record as written (JSON escapes kept), or
+# nothing when it is absent.
+crew_stop_field() {
+    sed -nE 's/.*"'"$1"'": *"(([^"\\]|\\.)*)".*/\1/p' "$CREW_STOP_FILE" 2>/dev/null | head -1
 }
 
 # Detect a BLOCKED audit verdict in the last session's output. Resuming past
@@ -278,11 +402,50 @@ notify() {
     osascript -e "display notification \"$1\" with title \"autorun.sh\" sound name \"Ping\"" 2>/dev/null
 }
 
+# Exit when the crew stop record exists; otherwise return. The record's state
+# picks the exit: blocked 3, complete 5, escalated 4. A record without a known
+# state still means the crew stopped, so it fails closed as an escalation (4):
+# a person looks. The record stays where it is; the crew clears it when it
+# takes up work again.
+exit_on_crew_stop() {
+    [ -e "$CREW_STOP_FILE" ] || return 0
+    local state=$(crew_stop_state)
+    local req=$(crew_stop_field req_id)
+    local reason=$(crew_stop_field reason)
+    local summary="${state:-unreadable} ${req:-backlog}"
+    if [ -n "$reason" ]; then
+        summary="$summary $reason"
+    fi
+    log "crew is stopped: $summary; resolve it in the session, then rerun"
+    log "Stop record: $CREW_STOP_FILE"
+    case "$state" in
+        blocked)
+            update_prompt_log "Crew stop recorded (blocked), autorun stopped" $SESSION_COUNT
+            notify "Audit gate BLOCKED. Autorun stopped."
+            exit 3
+            ;;
+        complete)
+            update_prompt_log "Crew stop recorded (complete), autorun stopped" $SESSION_COUNT
+            notify "Crew backlog complete."
+            exit 5
+            ;;
+        *)
+            update_prompt_log "Crew stop recorded (escalated), autorun stopped" $SESSION_COUNT
+            notify "Crew escalated. Autorun stopped."
+            exit 4
+            ;;
+    esac
+}
+
 # ---- Main loop ---------------------------------------------------------------
 
 SESSION_COUNT=0
 
 while true; do
+    # A stop the crew recorded and has not cleared: never start a session
+    # past it.
+    exit_on_crew_stop
+
     ((SESSION_COUNT++))
     log ""
     log "-------- Session $SESSION_COUNT Start --------"
@@ -310,8 +473,13 @@ while true; do
         exit 0
     fi
 
-    # BLOCKED audit verdict means stop; never resume past a closed gate
-    if check_blocked; then
+    # The crew recorded why it stopped; never resume past a recorded stop.
+    exit_on_crew_stop
+
+    # BLOCKED audit verdict means stop; never resume past a closed gate.
+    # Checked before the rate limit, so a verdict in a rate-limited session's
+    # output stops the loop rather than waiting it out.
+    if [ $CHECK_BLOCKED_OUTPUT -eq 1 ] && check_blocked; then
         log "BLOCKED: session output matched BLOCKED_PATTERN (\"$BLOCKED_PATTERN\")."
         log "The audit gate is closed. Resolve the blockers, then resume manually."
         update_prompt_log "BLOCKED audit verdict detected, autorun stopped" $SESSION_COUNT

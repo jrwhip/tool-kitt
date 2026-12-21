@@ -20,6 +20,7 @@ dependencies = [
 
 [project.scripts]
 kitt-serve = "kitt.cli:serve"
+kitt = "kitt.cli:main"
 
 [build-system]
 requires = ["hatchling"]

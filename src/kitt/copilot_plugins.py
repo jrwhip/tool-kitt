@@ -322,7 +322,8 @@ exactly as the Claude Code plugin does.
 `{core}` ships KITT's hooks (`hooks/`) for Copilot CLI too. They are
 inert until registered per project: run the `/kitt-configure-*` skills
 (`kitt-configure-git-guard`, `kitt-configure-prompt-log`,
-`kitt-configure-capture-skill-hook`, `kitt-configure-token-usage-hook`),
+`kitt-configure-approval-guard`, `kitt-configure-capture-skill-hook`,
+`kitt-configure-token-usage-hook`),
 which write `.github/hooks/kitt-<hook>.json`. Token usage is partial on
 Copilot (per-tool calls and result sizes only; Copilot's hook payloads
 carry no token counts). See `hooks/README.md` in `{core}`.

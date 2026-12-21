@@ -162,6 +162,7 @@ The overlap-map verdicts are applied. Primaries per harness:
 | `codebase-instructions` | `/init` | docs: no verified built-in |
 | `prompt-log-registration` | `/kitt-configure-prompt-log` | `/kitt-configure-prompt-log` (command-skill; registers `agentStop` in `.github/hooks/kitt-prompt-log.json`) |
 | `git-guard-registration` | `/kitt-configure-git-guard` | `/kitt-configure-git-guard` (command-skill; registers `preToolUse` in `.github/hooks/kitt-git-branch-guard.json`) |
+| `approval-guard-registration` | `/kitt-configure-approval-guard` | `/kitt-configure-approval-guard` (command-skill; registers `preToolUse` in `.github/hooks/kitt-approval-guard.json`) |
 | `meta-prompt-authoring`, `debugging` | docs: the base model | docs: the base model |
 | `angular-framework-reference` | docs: upstream `angular-developer` (`npx skills add https://github.com/angular/skills`) | the same |
 

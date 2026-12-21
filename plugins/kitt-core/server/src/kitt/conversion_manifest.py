@@ -31,6 +31,11 @@ COMMAND_TIERS: dict[str, list[str] | dict[str, str]] = {
         # (see HOOK_CONFIGURE_COMMANDS below): each body carries
         # `{{harness:...}}` blocks with the Claude Code and the Copilot
         # instructions, and the configure scripts take `--harness copilot`.
+        "kitt-configure-approval-guard": (
+            "hook configurator: registers into .claude/settings.json "
+            "(Claude Code) or .github/hooks/ (Copilot CLI); no Gemini hook "
+            "support"
+        ),
         "kitt-configure-capture-skill-hook": (
             "hook configurator: registers into .claude/settings.json "
             "(Claude Code) or .github/hooks/ (Copilot CLI); no Gemini hook "
@@ -128,6 +133,7 @@ SKILL_WRAPPER_COMMANDS: dict[str, dict[str, str]] = {}
 # corrupted into ``.github/settings.json``.
 HOOK_CONFIGURE_COMMANDS: frozenset[str] = frozenset(
     {
+        "kitt-configure-approval-guard",
         "kitt-configure-capture-skill-hook",
         "kitt-configure-git-guard",
         "kitt-configure-prompt-log",

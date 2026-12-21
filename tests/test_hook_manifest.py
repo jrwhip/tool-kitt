@@ -408,6 +408,7 @@ class TestCatalogHookManifests:
         specs = discover_hook_manifests(CATALOG_HOOKS)
         assert specs, "no HOOK.yaml manifests found in the _core pack"
         assert {s.name for s in specs} == {
+            "approval-guard",
             "capture-skill-trigger",
             "git-branch-guard",
             "prompt-log",
@@ -421,13 +422,15 @@ class TestCatalogHookManifests:
     def test_every_hook_declares_its_verified_copilot_event(self):
         """Copilot parity: every hook has a Copilot target, on the event
         whose documented payload and output the handler is written for
-        (docs/copilot-hooks.md). A guard that fails open is worse than no
-        guard, so git-branch-guard is pinned to preToolUse, the one
-        Copilot event that can deny a tool call. The capture nudge and
-        token counter are pinned to postToolUse: agentStop can only block,
-        and postToolUse is where the tool name and result are documented.
+        (docs/copilot-hooks.md). A guard registered on an event that
+        cannot deny guards nothing, so git-branch-guard and approval-guard
+        are pinned to preToolUse, the one Copilot event that can deny a
+        tool call. The capture nudge and token counter are pinned to
+        postToolUse: agentStop can only block, and postToolUse is where the
+        tool name and result are documented.
         """
         expected = {
+            "approval-guard": "preToolUse",
             "capture-skill-trigger": "postToolUse",
             "git-branch-guard": "preToolUse",
             "prompt-log": "agentStop",
@@ -462,6 +465,7 @@ class TestCatalogHookManifests:
         # Copilot: one kitt-owned file per hook, each with its own event.
         copilot_files = sorted((project / ".github" / "hooks").glob("*.json"))
         assert [p.name for p in copilot_files] == [
+            "kitt-approval-guard.json",
             "kitt-capture-skill-trigger.json",
             "kitt-git-branch-guard.json",
             "kitt-prompt-log.json",
@@ -494,6 +498,7 @@ class TestCatalogHookManifests:
     def test_slash_commands_invoke_the_generic_script(self):
         commands = REPO_ROOT / "catalog" / "_core" / "commands"
         for fname, cli, hook in [
+            ("kitt-configure-approval-guard.md", "claude", "approval-guard"),
             ("kitt-configure-capture-skill-hook.md", "claude", "capture-skill-trigger"),
             ("kitt-configure-token-usage-hook.md", "claude", "token-usage"),
         ]:

@@ -11,6 +11,7 @@ Usage:
     kitt build-plugins --out plugins --marketplace-root .   # hosted from this repo
     kitt learnings append --entry-file -   # Append a LEARNINGS entry
     kitt learnings search --req-id REQ-1   # Retrieve relevant entries
+    kitt approve-reqs PATH[@sha256:HEX]... # Operator approves requirement files
     kitt --version                   # Show version
 
 Pack installation is not part of this surface. The prior toolset
@@ -29,7 +30,9 @@ from __future__ import annotations
 import argparse
 import logging
 import sys
+from collections.abc import Callable
 from pathlib import Path
+from typing import TextIO
 
 from . import __version__
 from .product import CLI_PROG, HOME_DIRNAME, LOGGER_NAME, PRODUCT_TITLE
@@ -222,6 +225,43 @@ def build_parser() -> argparse.ArgumentParser:
         help="REQ summary for the optional semantic pass",
     )
 
+    approve_parser = subparsers.add_parser(
+        "approve-reqs",
+        parents=[common],
+        help="Show requirement files and record the operator's approval of each",
+        description=(
+            "Print each requirement file and its current hash on the "
+            "controlling terminal, ask `Approve <id>? [y/N]` there, and on "
+            "y or yes stamp `approved: sha256:<hex>` into its frontmatter. "
+            "Every file is confirmed on the terminal, given as PATH or as "
+            "PATH@HASH; PATH@HASH is refused without asking when the file no "
+            "longer hashes to HASH. Invisible, blank-rendering and control "
+            "characters other than newline and tab (variation selectors, "
+            "Hangul fillers, a combining mark with no letter under it) are "
+            "printed as visible escapes, with a warning naming the file. Run "
+            "it yourself in a terminal window: a process with no terminal to "
+            "open (a CI job, a model's shell tool as it ordinarily runs, a "
+            "command typed with `!` in a Claude Code session) gets every file "
+            "refused. The "
+            "confirmation blocks a model's ordinary route to a stamp; it does "
+            "not make a forged stamp impossible for a model that deliberately "
+            "works around it, through a pseudo-terminal for instance. On "
+            "Windows it needs a console. Exits non-zero if any file was not "
+            "approved."
+        ),
+    )
+    approve_parser.add_argument(
+        "reqs",
+        nargs="+",
+        metavar="PATH[@sha256:HEX]",
+        help="Requirement file, relative to the current directory or absolute",
+    )
+    approve_parser.add_argument(
+        "--dry-run",
+        action="store_true",
+        help="Print to stdout and report without stamping any file; needs no terminal",
+    )
+
     return parser
 
 
@@ -295,6 +335,239 @@ def _run_build_plugins(args: argparse.Namespace) -> int:
     return 0
 
 
+def _split_req_arg(arg: str) -> tuple[Path, str | None]:
+    """``PATH`` or ``PATH@sha256:<hex>`` as an absolute path and the given hash."""
+    from .tools.crew_reqs import HASH_PREFIX
+
+    raw, sep, digest = arg.rpartition("@" + HASH_PREFIX)
+    if not sep:
+        raw, expected = arg, None
+    else:
+        expected = HASH_PREFIX + digest
+    return Path(raw).expanduser().resolve(), expected
+
+
+# Characters that do not show as themselves: controls (Cc), format
+# characters such as zero-width spaces, bidi controls and tag characters
+# (Cf), line and paragraph separators (Zl, Zp), private-use (Co) and
+# unassigned (Cn) code points. Any of them could make the printed text
+# read differently from the bytes being stamped.
+_INVISIBLE_CATEGORIES = frozenset({"Cc", "Cf", "Zl", "Zp", "Co", "Cn"})
+
+# Code points outside those categories that render as nothing or as blank
+# space: the combining grapheme joiner, the Hangul fillers, and the blank
+# Braille pattern.
+_INVISIBLE_CODEPOINTS = frozenset({0x034F, 0x115F, 0x1160, 0x3164, 0xFFA0, 0x2800})
+
+
+def _is_variation_selector(code: int) -> bool:
+    """U+FE00 to U+FE0F, or the supplement U+E0100 to U+E01EF."""
+    return 0xFE00 <= code <= 0xFE0F or 0xE0100 <= code <= 0xE01EF
+
+
+def _escape_char(char: str) -> str:
+    """``char`` as a visible escape: ``\\r``, ``\\x1b``, ``\\u202e``, ``\\U000e0041``."""
+    if char == "\r":
+        return "\\r"
+    code = ord(char)
+    if code <= 0xFF:
+        return f"\\x{code:02x}"
+    return f"\\u{code:04x}" if code <= 0xFFFF else f"\\U{code:08x}"
+
+
+def _visible_text(text: str) -> tuple[str, bool]:
+    """``text`` with every character that does not show as itself escaped.
+
+    Escaped: every character in :data:`_INVISIBLE_CATEGORIES` but newline
+    and tab, every code point in :data:`_INVISIBLE_CODEPOINTS`, every
+    variation selector, and a nonspacing mark (``Mn``) with nothing
+    visible to attach to: at the start of the text or a line, after
+    whitespace, or after another mark escaped for that reason. A ``\\r``
+    directly before a ``\\n`` is a CRLF line ending and is kept as
+    written, and so is a byte order mark that starts the text; a lone
+    ``\\r`` and a byte order mark anywhere else are escaped. Returns the
+    printable text and whether anything was escaped.
+    """
+    import unicodedata
+
+    out: list[str] = []
+    found = False
+    loose_mark = False
+    for i, char in enumerate(text):
+        kept = (
+            char in "\n\t"
+            or (char == "\r" and text[i + 1 : i + 2] == "\n")
+            or (char == "\ufeff" and i == 0)
+        )
+        code = ord(char)
+        category = unicodedata.category(char)
+        loose_mark = category == "Mn" and (i == 0 or text[i - 1].isspace() or loose_mark)
+        if not kept and (
+            category in _INVISIBLE_CATEGORIES
+            or code in _INVISIBLE_CODEPOINTS
+            or _is_variation_selector(code)
+            or loose_mark
+        ):
+            out.append(_escape_char(char))
+            found = True
+        else:
+            out.append(char)
+    return "".join(out), found
+
+
+NO_TERMINAL = "approve-reqs needs a terminal: run it yourself in a terminal window"
+
+
+class _Terminal:
+    """The controlling terminal, opened for the operator's confirmation."""
+
+    def __init__(self, reader: TextIO, writer: TextIO) -> None:
+        self._reader = reader
+        self._writer = writer
+
+    def write(self, text: str) -> None:
+        self._writer.write(text)
+        self._writer.flush()
+
+    def readline(self) -> str:
+        return self._reader.readline()
+
+    def close(self) -> None:
+        self._reader.close()
+        self._writer.close()
+
+
+def _open_terminal() -> _Terminal:
+    """Open the controlling terminal, or raise :class:`OSError` when there is none.
+
+    ``/dev/tty`` on POSIX, the console (``CONIN$``, ``CONOUT$``) on
+    Windows. This is the terminal of the person who ran the command,
+    whatever stdin and stdout are connected to; a process without one
+    (a CI job, a model's shell tool as it ordinarily runs, a command
+    typed with ``!`` in a Claude Code session) cannot open it. A process that runs under a pseudo-terminal (``script``,
+    ``expect``) has one, so this separates a terminal from a pipe, not
+    the operator from a model.
+    """
+    if sys.platform == "win32":
+        names = ("CONIN$", "CONOUT$")
+    else:
+        names = ("/dev/tty", "/dev/tty")
+    reader = open(names[0], encoding="utf-8", errors="replace")  # noqa: SIM115
+    try:
+        writer = open(names[1], "w", encoding="utf-8", errors="replace")  # noqa: SIM115
+    except OSError:
+        reader.close()
+        raise
+    return _Terminal(reader, writer)
+
+
+def _show_req(write: Callable[[str], object], path: Path, text: str, current: str) -> None:
+    """Write the requirement file and its path as visible text, then its current hash."""
+    shown, escaped = _visible_text(text)
+    name, _ = _visible_text(str(path))
+    write(f"==> {name}\n")
+    if escaped:
+        write(
+            f"warning: {name} contains invisible or control characters, shown below "
+            "as escapes such as \\r, \\x1b and \\u200b; the file holds the raw characters\n"
+        )
+    write(shown if shown.endswith("\n") else shown + "\n")
+    write(f"current hash: {current}\n\n")
+
+
+def _run_approve_reqs(args: argparse.Namespace) -> int:
+    """Show each requirement in full on the terminal, then stamp what the operator confirmed.
+
+    Every stamp is confirmed on the controlling terminal (see
+    :func:`_open_terminal`), not on stdin: the file and its current hash
+    are printed there and ``Approve <id>? [y/N]`` is read from there,
+    for a bare PATH and PATH@HASH alike. A process with no terminal,
+    which is where a model's shell tool ordinarily runs, gets every file
+    refused; one that brings its own pseudo-terminal does not, so the
+    confirmation blocks a model's ordinary route to a stamp without
+    making a forged one impossible.
+    PATH@HASH is refused without asking when the file no longer hashes
+    to HASH. The hash printed is computed from the same read of the file
+    as the text printed, and is the ``expected_hash`` passed to
+    :func:`~kitt.tools.crew_reqs.approve_reqs`, so an edit landing
+    between the showing and the stamp is refused rather than approved.
+    Characters that do not show as themselves, in the file and in every
+    path, id and message printed, are printed escaped (see
+    :func:`_visible_text`), so what the operator reads is every
+    character being stamped and a file name cannot hide what the
+    terminal shows. ``--dry-run`` prints to stdout, stamps nothing, and
+    needs no terminal.
+    """
+    import json
+
+    from .tools import crew_reqs
+
+    terminal: _Terminal | None = None
+    if not args.dry_run:
+        try:
+            terminal = _open_terminal()
+        except OSError:
+            for arg in args.reqs:
+                path, _ = _split_req_arg(arg)
+                line = f"error: requirement {path} not approved: {NO_TERMINAL}"
+                print(_visible_text(line)[0], file=sys.stderr)
+            return 1
+
+    results: list[tuple[str, bool]] = []
+    try:
+        for arg in args.reqs:
+            path, given = _split_req_arg(arg)
+            try:
+                text = path.read_bytes().decode("utf-8")
+            except (OSError, UnicodeDecodeError) as e:
+                results.append((f"error: requirement {path}: cannot read: {e}", False))
+                continue
+            req = crew_reqs._parse_req(path, text)
+            if isinstance(req, crew_reqs._ReqError):
+                results.append((f"error: {req.message}", False))
+                continue
+            current = crew_reqs.requirement_hash(req.frontmatter_text, req.body)
+            req_id, _ = _visible_text(str(req.frontmatter.get("id") or path.stem))
+            expected = given or current
+            mismatch = (
+                f"error: requirement {path} does not match the given hash "
+                f"(given {expected}, now {current}); not approved"
+            )
+
+            if terminal is None:
+                _show_req(lambda line: print(line, end=""), path, text, current)
+                if expected == current:
+                    results.append((f"would approve {req_id} {current}", True))
+                else:
+                    results.append((mismatch, False))
+                continue
+
+            if expected != current:
+                results.append((mismatch, False))
+                continue
+            _show_req(terminal.write, path, text, current)
+            terminal.write(f"Approve {req_id}? [y/N] ")
+            if terminal.readline().strip().lower() not in ("y", "yes"):
+                results.append((f"error: {req_id} not approved; the file is unchanged", False))
+                continue
+
+            outcome = json.loads(
+                crew_reqs.approve_reqs([{"path": str(path), "expected_hash": expected}])
+            )
+            if outcome["approved"]:
+                stamped = outcome["approved"][0]
+                results.append((f"approved {req_id} {stamped['hash']}", True))
+            else:
+                results.extend((f"error: {message}", False) for message in outcome["errors"])
+    finally:
+        if terminal is not None:
+            terminal.close()
+
+    for line, ok in results:
+        print(_visible_text(line)[0], file=sys.stdout if ok else sys.stderr)
+    return 0 if all(ok for _, ok in results) else 1
+
+
 def serve() -> int:
     """Run the MCP server. Entry point of the bundled ``kitt-serve`` script.
 
@@ -343,6 +616,9 @@ def main(argv: list[str] | None = None) -> int:
 
     if args.subcommand == "learnings":
         return _run_learnings(args)
+
+    if args.subcommand == "approve-reqs":
+        return _run_approve_reqs(args)
 
     if args.subcommand == "provider-drift":
         from .provider_drift import run as run_provider_drift

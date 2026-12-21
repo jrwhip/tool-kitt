@@ -48,7 +48,7 @@ The crew decomposes work into four roles. Each role is a separate agent with a s
 1. **Scout.** Reads the project's spec documents, the requirements source, and the codebase. Produces a structured discovery report. Read-only except for status updates to the tracking document.
 2. **Coder.** Implements one REQ at a time against the coder spec. Updates tracking-doc status. Maintains the coder spec when `spec_writes` is ON. Does not write tests.
 3. **Tester.** Generates tests for the just-implemented REQ against the tester spec. Maintains the tester spec when `spec_writes` is ON. Records coverage status. Does not modify production code.
-4. **Auditor.** Reads everything (specs, tracking doc, handoff contract, audit report history) and decides UNBLOCKED or BLOCKED. Runs once per gate (a gate is not iterative; the merge decision is downstream of the audit report). Writes the audit report.
+4. **Auditor.** Reads everything (specs, tracking doc, handoff contract, audit report history) and decides UNBLOCKED or BLOCKED. Tags every BLOCKER with an `owner:` naming who fixes it. Runs once per gate (a gate is not iterative; the merge decision is downstream of the audit report). Writes the audit report.
 
 A fifth, **conditionally dispatched** role exists for projects that declare `specs.design_spec` in `kitt.yml`: the **Designer** (`kitt-crew-designer.md`) maintains the visual spec, derives per-REQ appearance acceptance criteria, and writes the `@visual` regression tests the auditor runs at the gate. Baseline approval is operator-only. Backend-only projects never dispatch it.
 
@@ -144,6 +144,17 @@ The orchestrator re-fetches the REQ body fresh on every agent dispatch (scout, c
 
 Doctor surfaces `requirements.local_path_missing` (warning) when `source: local` and the path is absent, and `requirements.jira_mode_advisory` (informational notice) when `source: jira` so the operator sees that both install paths for Atlassian access are documented. The orchestrator's runtime pre-flight is the real check; the crew aborts before scout dispatch with an actionable error if no Atlassian site is accessible (or if too many are).
 
+## Operator gates and unattended runs
+
+A crew run holds two operator gates, each set per project in `kitt.yml` under `crew.gates` and never in session. `/kitt-init-project` asks about both once, at setup.
+
+- **REQ review** (`req_review`). `per_run` (default): the operator approves each REQ when its crew run starts. `pre_approved`: the operator reads and approves a batch of REQs ahead of time (`/kitt-draft-req` shows each one and gives the operator the `approve-reqs.sh` line to paste into a terminal window outside the session, where the script asks for each REQ; the session's `!` commands have no terminal to ask on), and a run proceeds on any REQ whose `approved:` stamp still matches it. The stamp covers every line of the file as written, with only the values of `status` and `approved` ignored, so any other edit, a frontmatter comment included, leaves it stale; a stale REQ, or one never stamped, goes through the normal review gate. Jira-sourced REQs have no frontmatter to stamp, so they are always reviewed per run. The stamp records the operator's approval. The crew is instructed never to write one; the terminal confirmation and the optional approval-guard hook (`/kitt-configure-approval-guard`) block a model's ordinary routes to writing one, and neither makes a forged stamp impossible for a model that deliberately works around them.
+- **Blocker triage** (`blocker_triage`). `operator` (default): a BLOCKED audit stops for the operator to assign each blocker. `orchestrator`: the orchestrator routes each BLOCKER by the auditor's `owner:` tag and calls the operator for an `operator` tag, a missing tag, a `spec` finding while `spec_writes` is off, or a finding that survives two fix cycles.
+
+Designer baseline approval and the audit stay mandatory; no setting skips them.
+
+**Backlog runs.** With local REQ files, the orchestrator can work a backlog unattended: `next_ready_req` picks the next REQ (`status: pending`, every `depends_on` done, approved when the project pre-approves, lowest `priority` first) and lists every REQ file it cannot run as `invalid`, so the operator hears about it instead of the backlog skipping it. Every `.md` file (any case) in the requirements directory counts as a REQ except `README.md` and files whose name starts with `_` (templates, notes); any other file named with an uppercase `.MD`, whose frontmatter is not closed or does not parse, whose `id` is not its filename stem, or whose `status` is not one of the four values is invalid. `set_req_status` marks a REQ `status: in_progress` when it passes REQ review and `status: done` on an UNBLOCKED audit. `scripts/autorun.sh` keeps such a run going across rate-limit windows. Every stop the orchestrator makes for a person, and the end of the backlog, is recorded through `record_crew_stop` in `.kitt/crew-stop.json` in the launch directory, and autorun exits on the recorded state: `3` for a BLOCKED audit under operator triage, `4` for any other escalation, `5` when the backlog is complete. The record stays until the crew clears it (`clear_crew_stop`) on taking up work again, and autorun exits on it before starting any session while it exists. Full exit-code table: `scripts/README.md`.
+
 ## Project configuration: `kitt.yml`
 
 Every project using the crew has a `project` `kitt.yml` at its project root. A container of such projects (sibling repositories under one parent) may add a `workspace` `kitt.yml` at the parent so the crew can run from there against one home member while reading the others; see "Path conventions" in the schema. The schema is shared across KITT packs (any pack that needs project context reads `kitt.yml`). See:
@@ -163,7 +174,7 @@ If you prefer the manual path:
 2. Call `mcp__kitt__write_tracking_doc_stub` and (for backend-producer projects) `mcp__kitt__write_handoff_contract_stub` to land the tracking and handoff templates at the paths declared in `kitt.yml`. These tools resolve the install root server-side; hand-copying from `catalog/crew/templates/` is the fallback, not the default.
 3. Walk every `[STACK: ...]` marker and replace it with your stack's specifics. Delete sections that do not apply. Add sections for concerns the skeleton doesn't cover.
 
-Optional but recommended: register the KITT bootstrap hooks. `/kitt-configure-prompt-log` adds a Stop hook for the per-turn audit log; `/kitt-configure-git-guard` adds a PreToolUse hook that keeps agents off `main` and `develop`.
+Optional but recommended: register the KITT bootstrap hooks. `/kitt-configure-prompt-log` adds a Stop hook for the per-turn audit log; `/kitt-configure-git-guard` adds a PreToolUse hook that keeps agents off `main` and `develop`; on a project with `req_review: pre_approved`, `/kitt-configure-approval-guard` adds a PreToolUse hook that denies tool calls writing an `approved:` stamp or running `approve-reqs`.
 
 For migration projects, a migration-specific pack composes on top and populates the migration-specific `kitt.yml` fields.
 
@@ -181,4 +192,4 @@ Grounding material from the original extraction lives at `research/seeds/demo-ap
 - **`angular`** ships Angular patterns and reviewers. Composed with the crew via the `angular-team`, `fullstack`, and `everything` profiles.
 - **`python`** ships FastAPI/Python patterns and reviewers. Composed via `python-ai`, `fullstack`, and `everything`.
 - **`turbo-jam`** ships Turbo JAM static-site patterns (plain HTML, CSS, and ES modules with Hotwire Turbo, Playwright page tests, optional Sveltia CMS whose one dependency-free deploy script is the only build step). Its projects declare `api_contract.kind: none`. Composed via `static-sites` and `everything`.
-- **`_core`** ships the prompt-log Stop hook and git-branch-guard PreToolUse hook that the project setup section above references.
+- **`_core`** ships the prompt-log Stop hook and the git-branch-guard and approval-guard PreToolUse hooks that the project setup section above references.

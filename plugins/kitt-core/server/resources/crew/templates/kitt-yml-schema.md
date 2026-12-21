@@ -27,7 +27,7 @@ If `kitt.yml` is missing at the resolved path, the tool stops and reports an err
 project:        # required, pack-agnostic
 specs:          # required, pack-agnostic
 api_contract:   # required by the crew pack: the project's API contract (OpenAPI, GraphQL, or none)
-crew:           # optional, crew pack: per-role models and complexity escalation
+crew:           # optional, crew pack: per-role models, complexity escalation, operator gates
 requirements:   # optional, pack-agnostic; defaults to source: local when absent
 learnings:      # optional, pack-agnostic; semantic-search (CRAG) configuration
 legacy-migration:   # required only when the legacy-migration pack is in use
@@ -96,7 +96,7 @@ The project's declaration of its API contract: the machine-readable contract cre
 
 ## Section: `crew`
 
-Crew pack. Optional. Decides which model each crew role runs on, per requirement, without editing the agent files. Read by the `resolve_crew_models` MCP tool, which the crew orchestrator calls before dispatching agents. Absent section: every role runs on the model its agent file names (scout `haiku`; coder, tester, auditor, evaluator, designer `sonnet`) and nothing escalates by file count unless the default threshold below is reached.
+Crew pack. Optional. Decides which model each crew role runs on, per requirement, without editing the agent files, and which operator gates a crew run holds. Read by the `resolve_crew_models` MCP tool, which the crew orchestrator calls before dispatching agents; the same result carries the gate settings. Absent section: every role runs on the model its agent file names (scout `haiku`; coder, tester, auditor, evaluator, designer `sonnet`), nothing escalates by file count unless the default threshold below is reached, and both gates hold their attended defaults.
 
 | Field | Required | Type | Notes |
 |---|---|---|---|
@@ -104,19 +104,30 @@ Crew pack. Optional. Decides which model each crew role runs on, per requirement
 | `escalation.roles` | optional | list of roles | The roles that move with complexity. Default `[coder, auditor]`. The scout is never in the default list; add it only on purpose. |
 | `escalation.high_at_files` | optional | integer or null | Default `6`. When the validated scout contract's `files_touched` has at least this many entries and nothing else states the complexity, the requirement is `high`. `null` turns the count off. |
 | `escalation.low_at_files` | optional | integer or null | Default `null` (off). When the contract names at most this many files and nothing else states the complexity, the requirement is `low`. Must be less than `high_at_files`. |
+| `gates.req_review` | optional | `per_run` \| `pre_approved` | Default `per_run`. How the operator reviews each REQ before an agent works from it. |
+| `gates.blocker_triage` | optional | `operator` \| `orchestrator` | Default `operator`. Who assigns each BLOCKER of a BLOCKED audit to the agent that fixes it. |
 
 **How complexity is decided.** In order: an explicit level the operator gives the orchestrator; `complexity: low \| medium \| high` in the requirement file's frontmatter; the scout contract's file count against the thresholds; otherwise `medium`. `high` moves each role in `escalation.roles` up one tier on the ladder, capped at `opus`. `low` moves them down one tier, floored at `haiku`. `medium` leaves every role on its default. Roles outside the list never move.
 
 The orchestrator calls the resolver twice per run: once before the scout, with the requirement file, so the scout's own model is known; and once after the contract validates, with the contract path, so the coder, tester, and auditor get the final answer. The tool is deterministic and read-only. A malformed section is an error that stops the run; it never falls back silently.
 
+**Operator gates.** Both are set here, per project, and never in session, so the choice is committed and reviewable. With the defaults every crew run is attended at both points. Only the operator records a REQ approval, in a terminal window outside the agent session with `approve-reqs.sh`, which the `kitt-core` plugin ships (it runs `kitt approve-reqs`); the crew reads approvals and never writes one. The stamp records the operator's approval; it is not a security boundary against a process that can edit the files.
+
+- `req_review: per_run`: the operator approves each REQ when its crew run starts, and the run proceeds; nothing is written to the REQ. The orchestrator may offer the `approve-reqs.sh` line so the operator can stamp the approval for later `pre_approved` runs.
+- `req_review: pre_approved`: the operator reads and approves a batch of REQs in advance, and `approve-reqs.sh` writes `approved: sha256:<hex>` into each REQ's frontmatter. The hash covers every line of the file as written, with only the values of `status` and `approved` ignored and a `status:` or `approved:` line that holds nothing but its value left out, so a `status:` change, the first `status:` line included, keeps the approval and any other edit, a frontmatter comment (one on the `status:` line too) or a reordered key included, voids it. For each file the script prints the REQ and its current hash on the controlling terminal and asks `Approve <id>? [y/N]` there, stamping the printed text only on `y`; given `<path>@<hash>`, it refuses without asking a file that no longer hashes to that value, the one `check_req_approval` returned when the operator was shown it. With no terminal to ask on it refuses every file, and neither a model's shell tool, as it ordinarily runs, nor a command typed with `!` in a Claude Code session has one. The stamp records the operator's approval; the terminal confirmation and the optional approval-guard hook (`/kitt-configure-approval-guard`) block a model's ordinary routes to writing one, and neither makes a forged stamp impossible for a model that deliberately works around them. A run proceeds on a REQ whose stamp is current; a stale or missing stamp runs the normal review gate. With `requirements.source: jira` there is no frontmatter to stamp, so the review gate runs per REQ whatever this field says.
+- `blocker_triage: operator`: a BLOCKED audit stops for the operator to assign each blocker.
+- `blocker_triage: orchestrator`: the orchestrator routes each BLOCKER by the `owner:` tag the auditor gives it (`coder`, `tester`, `scout`, `spec`, `operator`). A BLOCKER tagged `operator`, one with no tag, a `spec` finding while `spec_writes` is off, and a finding that survives two fix cycles all go to the operator.
+
+No setting here turns off designer baseline approval or the audit. A gate key or value outside the lists above is an error that stops the run; the gate keeps its attended default, so a typo never opens one.
+
 ## Section: `requirements`
 
-Pack-agnostic. Tells the orchestrator where the active REQ body comes from at crew dispatch. Absent section defaults to `source: local` with `local.path: requirements`, so existing projects predating this field keep working unchanged. Read by `stack_detect.py`'s `_summarize_kitt_yml`; generated (with the same default) by `propose_kitt_yml`.
+Pack-agnostic. Tells the orchestrator where the active REQ body comes from at crew dispatch. Absent section defaults to `source: local` with `local.path: requirements`, so existing projects predating this field keep working unchanged. A `requirements` section, or a `requirements.local`, that is present but not a mapping is an error. Read by `stack_detect.py`'s `_summarize_kitt_yml`; generated (with the same default) by `propose_kitt_yml`.
 
 | Field | Required | Type | Notes |
 |---|---|---|---|
 | `source` | optional | string | `local` or `jira`. Defaults to `local` when the whole `requirements` section, or this field, is absent. |
-| `local.path` | optional | string | Directory of `<REQ-ID>.md` files, relative to this `kitt.yml`. Defaults to `requirements` when `source: local` and the field is omitted. Read only when `source: local`. |
+| `local.path` | optional | string | Directory of REQ files, relative to this `kitt.yml`. Every `.md` file (any case) directly in it is a REQ named `<id>.md` with a lowercase `.md`, except `README.md` (any case) and files whose name starts with `_` (templates, notes), which a backlog run ignores. A backlog run reports any other file that does not validate as a REQ as invalid and never runs it. Defaults to `requirements` when `source: local` and the field is omitted or empty; a non-string value is an error. Read only when `source: local`. |
 | `jira.project_key` | optional | string | Optional sanity check against the configured Jira project. Read only when `source: jira`. |
 | `jira.cloud_id` | not read | string | If present under `jira`, it is silently ignored. The Atlassian site is resolved at runtime via the Atlassian MCP's `getAccessibleAtlassianResources` call, not stored here; it is machine-level state, not project-level. **(not read by current tooling)** |
 

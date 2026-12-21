@@ -13,6 +13,35 @@ only if it is post-cutoff knowledge, a genuine local opinion, a
 deterministic tool, or an orchestration contract. Anything that
 re-teaches the model what it already knows is cut.
 
+## A software factory
+
+KITT includes a software factory: a line that takes an idea to audited,
+tested code with the operator at the gates rather than at the keyboard.
+
+1. `/kitt-wargame` turns an idea into a set of requirement (REQ) files,
+   and `/kitt-draft-req` adds one to an existing backlog.
+2. `/kitt-run-crew` builds one REQ with four agents in turn. The scout
+   maps the codebase, the coder writes the production code, the tester
+   writes the tests, and the auditor checks the work against the
+   project's specs and returns BLOCKED or UNBLOCKED.
+3. Pointed at the backlog, the crew takes the next ready REQ (pending,
+   dependencies done, lowest `priority` value first), marks it done when the
+   audit passes, and moves on to the next.
+4. `scripts/autorun.sh` in `kitt-crew` keeps the run going across
+   sessions and rate-limit windows, so a backlog can run overnight.
+
+Two operator gates hold the line, and `crew.gates` in `kitt.yml` sets
+each one. By default the operator reviews every REQ before the crew
+works from it and assigns each BLOCKER of a failed audit. With
+`req_review: pre_approved` the operator approves REQs ahead of time,
+from a terminal window outside the session
+(`kitt-core`'s `scripts/approve-reqs.sh`), and the crew works only from
+REQs whose approval still matches their text. With
+`blocker_triage: orchestrator` the crew routes each BLOCKER to the agent
+that owns it and calls the operator only when a finding survives two
+fix cycles. Whatever the settings, the run stops and records why when
+it needs a person, and autorun exits on that record.
+
 ## Install
 
 This repository is a Claude Code plugin marketplace. Add it once, then

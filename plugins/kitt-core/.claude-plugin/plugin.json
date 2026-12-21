@@ -10,6 +10,7 @@
     "kitt": {
       "provides": [
         "agent-instructions-bootstrap",
+        "approval-guard-registration",
         "command-audit",
         "command-authoring",
         "crew-setup",
@@ -28,6 +29,7 @@
       ],
       "consumes": [
         "agent-instructions-bootstrap",
+        "approval-guard-registration",
         "code-review",
         "codebase-instructions",
         "command-authoring",

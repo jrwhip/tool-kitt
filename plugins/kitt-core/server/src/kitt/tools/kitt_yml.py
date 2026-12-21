@@ -737,6 +737,17 @@ def propose_kitt_yml(detection_json: str, target_path: str) -> str:
             if contract.comment:
                 lines.append(f"  # TODO: {contract.comment}")
 
+    # Operator gates (see kitt.tools._crew_gates), proposed at their
+    # attended defaults so turning either one off is a visible,
+    # committed edit.
+    lines.append("")
+    lines.append("crew:")
+    lines.append("  gates:")
+    lines.append("    # TODO: pre_approved runs on REQs you stamp ahead with approve-reqs.sh.")
+    lines.append("    req_review: per_run")
+    lines.append("    # TODO: orchestrator routes BLOCKERs by owner tag without you.")
+    lines.append("    blocker_triage: operator")
+
     # Requirements source: where the orchestrator pulls the active REQ
     # body from at crew dispatch. Default is `local` so existing
     # projects without this section keep working unchanged (the parser

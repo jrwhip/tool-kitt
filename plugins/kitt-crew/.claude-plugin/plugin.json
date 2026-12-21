@@ -15,6 +15,7 @@
     "kitt": {
       "provides": [],
       "consumes": [
+        "approval-guard-registration",
         "crew-setup",
         "git-guard-registration",
         "project-setup",

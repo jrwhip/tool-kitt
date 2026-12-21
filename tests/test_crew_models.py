@@ -16,6 +16,9 @@ orchestrator skill relies on:
   another role's model is exactly what this tool exists to prevent.
 * A value off the ladder (a pinned model id) is honored as given and
   never escalated.
+* The ``crew.gates`` settings ride along on the same result, at their
+  attended defaults unless configured, and a bad gate value is an
+  error that leaves the gate on.
 """
 
 from __future__ import annotations
@@ -24,6 +27,7 @@ import json
 from pathlib import Path
 
 from kitt.tools import crew_models
+from kitt.tools._crew_gates import DEFAULT_GATES
 from kitt.tools.crew_models import resolve_crew_models
 
 # ``fake_mcp`` fixture lives in tests/conftest.py.
@@ -238,6 +242,33 @@ class TestConfigErrors:
         result = _resolve(kitt_yml_path=str(yml), scout_contract_path=str(tmp_path / "missing.md"))
         assert result["ok"] is False
         assert result["models"] == crew_models.DEFAULT_MODELS
+
+
+class TestGates:
+    def test_absent_gates_are_the_defaults(self, tmp_path: Path):
+        result = _resolve(kitt_yml_path=str(_kitt_yml(tmp_path)))
+        assert result["ok"] is True
+        assert result["gates"] == DEFAULT_GATES
+
+    def test_configured_gates_are_returned(self, tmp_path: Path):
+        yml = _kitt_yml(
+            tmp_path,
+            "crew:\n  gates:\n    req_review: pre_approved\n"
+            "    blocker_triage: orchestrator\n",
+        )
+        result = _resolve(kitt_yml_path=str(yml))
+        assert result["ok"] is True
+        assert result["gates"] == {
+            "req_review": "pre_approved",
+            "blocker_triage": "orchestrator",
+        }
+
+    def test_a_bad_gate_value_is_an_error_and_the_gate_stays_on(self, tmp_path: Path):
+        yml = _kitt_yml(tmp_path, "crew:\n  gates:\n    req_review: never\n")
+        result = _resolve(kitt_yml_path=str(yml))
+        assert result["ok"] is False
+        assert any("crew.gates.req_review" in e for e in result["errors"])
+        assert result["gates"] == DEFAULT_GATES
 
 
 class TestRegistration:
