@@ -554,6 +554,7 @@ class TestConfigureHookCopilot:
             ("token-usage", "postToolUse"),
             ("prompt-log", "agentStop"),
             ("git-branch-guard", "preToolUse"),
+            ("approval-guard", "preToolUse"),
         ],
     )
     def test_writes_one_kitt_file_per_hook(self, tmp_path: Path, env, hook: str, event: str):
@@ -787,3 +788,192 @@ class TestHarnessBlocks:
             assert "${CLAUDE_PLUGIN_ROOT}" in claude and "${CLAUDE_PLUGIN_ROOT}" not in copilot, (
                 path
             )
+
+
+# ---------------------------------------------------------------------------
+# approval-guard-hook.py
+# ---------------------------------------------------------------------------
+
+
+STAMP = "approved: sha256:" + "ab" * 32
+REQ_TEXT = "---\nid: REQ-1\nstatus: pending\n---\n\n# Title\n\nBody.\n"
+
+
+class TestApprovalGuard:
+    HOOK = HOOKS / "approval-guard-hook.py"
+
+    def _claude(self, tool: str, tool_input: dict[str, Any], cwd: Path) -> dict[str, Any]:
+        return fixture(
+            "claude-pretooluse-bash.json", cwd=str(cwd), tool_name=tool, tool_input=tool_input
+        )
+
+    def _copilot(self, tool: str, args: dict[str, Any], cwd: Path) -> dict[str, Any]:
+        return fixture(
+            "copilot-pretooluse-bash.json", cwd=str(cwd), toolName=tool, toolArgs=json.dumps(args)
+        )
+
+    def _decide(self, payload: dict[str, Any] | str, env, cwd: Path) -> str:
+        """``deny`` or ``allow`` (no output), asserting the harness's format."""
+        out = run_hook(self.HOOK, payload, env=env, cwd=cwd)
+        assert out.returncode == 0, out.stderr
+        if not out.stdout.strip():
+            return "allow"
+        decision = json.loads(out.stdout)
+        if "hookSpecificOutput" in decision:
+            decision = decision["hookSpecificOutput"]
+            assert decision["hookEventName"] == "PreToolUse"
+        assert decision["permissionDecision"] == "deny"
+        assert "ask the operator to run the approve line" in decision["permissionDecisionReason"]
+        return "deny"
+
+    def test_claude_edit_adding_approved_is_denied(self, tmp_path: Path, env):
+        payload = self._claude(
+            "Edit",
+            {
+                "file_path": str(tmp_path / "REQ-1.md"),
+                "old_string": "status: pending\n",
+                "new_string": f"status: pending\n{STAMP}\n",
+            },
+            tmp_path,
+        )
+        assert self._decide(payload, env, tmp_path) == "deny"
+
+    @pytest.mark.parametrize(
+        "line",
+        ['  "approved": sha256:' + "ab" * 32, "'approved':   sha256:" + "cd" * 32 + "  # stamped"],
+        ids=["double-quoted-indented", "single-quoted-commented"],
+    )
+    def test_quoted_and_indented_keys_are_denied(self, tmp_path: Path, env, line: str):
+        payload = self._claude(
+            "Edit",
+            {
+                "file_path": "requirements/REQ-1.md",
+                "old_string": "id: REQ-1",
+                "new_string": f"id: REQ-1\n{line}",
+            },
+            tmp_path,
+        )
+        assert self._decide(payload, env, tmp_path) == "deny"
+
+    def test_claude_edit_unrelated_is_allowed(self, tmp_path: Path, env):
+        payload = self._claude(
+            "Edit",
+            {
+                "file_path": str(tmp_path / "REQ-1.md"),
+                "old_string": "Body.",
+                "new_string": "Body, revised.",
+            },
+            tmp_path,
+        )
+        assert self._decide(payload, env, tmp_path) == "allow"
+
+    def test_edit_keeping_the_stamp_is_allowed(self, tmp_path: Path, env):
+        payload = self._claude(
+            "Edit",
+            {
+                "file_path": str(tmp_path / "REQ-1.md"),
+                "old_string": f"status: pending\n{STAMP}",
+                "new_string": f"status: done\n{STAMP}",
+            },
+            tmp_path,
+        )
+        assert self._decide(payload, env, tmp_path) == "allow"
+
+    def test_multi_edit_adding_approved_is_denied(self, tmp_path: Path, env):
+        payload = self._claude(
+            "MultiEdit",
+            {
+                "file_path": str(tmp_path / "REQ-1.md"),
+                "edits": [
+                    {"old_string": "Body.", "new_string": "Body!"},
+                    {"old_string": "id: REQ-1", "new_string": f"id: REQ-1\n{STAMP}"},
+                ],
+            },
+            tmp_path,
+        )
+        assert self._decide(payload, env, tmp_path) == "deny"
+
+    def test_non_markdown_file_is_allowed(self, tmp_path: Path, env):
+        payload = self._claude(
+            "Edit",
+            {"file_path": str(tmp_path / "notes.txt"), "old_string": "", "new_string": STAMP},
+            tmp_path,
+        )
+        assert self._decide(payload, env, tmp_path) == "allow"
+
+    def test_write_with_a_new_approved_value_is_denied(self, tmp_path: Path, env):
+        req = tmp_path / "REQ-1.md"
+        req.write_text(REQ_TEXT.replace("status: pending\n", f"status: pending\n{STAMP}\n"))
+        other = "approved: sha256:" + "ee" * 32
+        content = REQ_TEXT.replace("status: pending\n", f"status: pending\n{other}\n")
+        payload = self._claude("Write", {"file_path": str(req), "content": content}, tmp_path)
+        assert self._decide(payload, env, tmp_path) == "deny"
+
+    def test_write_of_a_new_file_with_approved_is_denied(self, tmp_path: Path, env):
+        content = REQ_TEXT.replace("status: pending\n", f"status: pending\n{STAMP}\n")
+        payload = self._claude("Write", {"file_path": "REQ-2.md", "content": content}, tmp_path)
+        assert self._decide(payload, env, tmp_path) == "deny"
+
+    @pytest.mark.parametrize("keep", [True, False], ids=["unchanged", "removed"])
+    def test_write_keeping_or_removing_the_stamp_is_allowed(self, tmp_path: Path, env, keep: bool):
+        stamped = REQ_TEXT.replace("status: pending\n", f"status: pending\n{STAMP}\n")
+        req = tmp_path / "REQ-1.md"
+        req.write_text(stamped)
+        content = stamped.replace("Body.", "Body, revised.") if keep else REQ_TEXT
+        payload = self._claude("Write", {"file_path": str(req), "content": content}, tmp_path)
+        assert self._decide(payload, env, tmp_path) == "allow"
+
+    @pytest.mark.parametrize(
+        "command",
+        [
+            f"approve-reqs.sh requirements/REQ-1.md@sha256:{'ab' * 32}",
+            "script -q /dev/null approve-reqs.sh requirements/REQ-1.md",
+            "kitt  approve-reqs requirements/REQ-1.md",
+            "uv run python -m kitt.cli approve_reqs x",
+            f'python -c "open(\'REQ-1.md\',\'a\').write(\'approved: sha256:{"ab" * 32}\')"',
+        ],
+        ids=["script", "pseudo-terminal", "kitt-whitespace", "underscore", "interpreter"],
+    )
+    def test_claude_shell_commands_that_approve_are_denied(self, tmp_path: Path, env, command: str):
+        payload = self._claude("Bash", {"command": command}, tmp_path)
+        assert self._decide(payload, env, tmp_path) == "deny"
+
+    def test_claude_ordinary_shell_command_is_allowed(self, tmp_path: Path, env):
+        payload = self._claude("Bash", {"command": "git status"}, tmp_path)
+        assert self._decide(payload, env, tmp_path) == "allow"
+
+    def test_copilot_shell_command_that_approves_is_denied_top_level(self, tmp_path: Path, env):
+        payload = self._copilot("bash", {"command": "approve-reqs.sh REQ-1.md"}, tmp_path)
+        out = run_hook(self.HOOK, payload, env=env, cwd=tmp_path)
+        assert set(json.loads(out.stdout)) == {"permissionDecision", "permissionDecisionReason"}
+        assert out.stdout.count("\n") == 1
+        assert self._decide(payload, env, tmp_path) == "deny"
+
+    def test_copilot_edit_adding_approved_is_denied(self, tmp_path: Path, env):
+        payload = self._copilot(
+            "edit",
+            {
+                "path": str(tmp_path / "REQ-1.md"),
+                "old_str": "id: REQ-1",
+                "new_str": f"id: REQ-1\n{STAMP}",
+            },
+            tmp_path,
+        )
+        assert self._decide(payload, env, tmp_path) == "deny"
+
+    def test_copilot_create_with_approved_is_denied(self, tmp_path: Path, env):
+        content = REQ_TEXT.replace("status: pending\n", f"status: pending\n{STAMP}\n")
+        payload = self._copilot("create", {"path": "REQ-3.md", "file_text": content}, tmp_path)
+        assert self._decide(payload, env, tmp_path) == "deny"
+
+    def test_copilot_ordinary_calls_are_allowed(self, tmp_path: Path, env):
+        for tool, args in [("bash", {"command": "git status"}), ("view", {"path": "REQ-1.md"})]:
+            assert self._decide(self._copilot(tool, args, tmp_path), env, tmp_path) == "allow"
+
+    @pytest.mark.parametrize("stdin", ["{not json", "[1, 2]", ""], ids=["garbage", "list", "empty"])
+    def test_malformed_payload_is_allowed_with_a_warning(self, tmp_path: Path, env, stdin: str):
+        out = run_hook(self.HOOK, stdin, env=env, cwd=tmp_path)
+        assert out.returncode == 0
+        assert out.stdout == ""
+        assert out.stderr.startswith("approval-guard: check skipped, call allowed")
+        assert out.stderr.count("\n") == 1

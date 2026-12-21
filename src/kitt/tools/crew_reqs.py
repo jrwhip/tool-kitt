@@ -17,11 +17,14 @@ functions keep that check deterministic:
 * :func:`approve_reqs` stamps ``approved: sha256:<hex>`` into each
   requirement's frontmatter, but only when the file still hashes to the
   value :func:`check_req_approval` returned when it was shown, so the
-  stamp covers exactly the text the operator approved. Approval is
-  recorded by the operator through ``kitt approve-reqs`` (the
-  ``kitt-core`` plugin's ``scripts/approve-reqs.sh``), not by a model
-  tool: :func:`register` does not expose this function to the MCP
-  server.
+  stamp covers exactly the text the operator approved. The stamp
+  records the operator's approval, given through ``kitt approve-reqs``
+  (the ``kitt-core`` plugin's ``scripts/approve-reqs.sh``), which
+  confirms each file on the terminal; :func:`register` does not expose
+  this function to the MCP server. That confirmation, and the
+  ``approval-guard`` hook where a project registers it, block a model's
+  ordinary routes to writing a stamp. Neither makes a forged stamp
+  impossible for a model that deliberately works around them.
 * :func:`set_req_status` records ``status:`` in the frontmatter; the
   orchestrator writes ``done`` when the audit returns UNBLOCKED and
   ``cancelled`` when the operator cancels a requirement at review.
@@ -34,6 +37,8 @@ functions keep that check deterministic:
   session's launch directory when the orchestrator stops for a person
   or finishes a backlog, so ``autorun.sh`` reads why the session ended
   from a file rather than from the session's output.
+  :func:`clear_crew_stop` deletes it when the crew takes up work again,
+  which is what lets ``autorun.sh`` run the next session.
 
 Both requirement writers rewrite the value of one frontmatter field and
 keep everything else as written: a comment on the field's own line,
@@ -66,7 +71,6 @@ import yaml
 
 from .._atomic_write import atomic_write_bytes
 from ._crew_gates import REQ_REVIEW_PRE_APPROVED, parse_gates
-from ._gitignore import ensure_gitignored
 from .crew_contracts import _split_frontmatter
 
 if TYPE_CHECKING:
@@ -82,6 +86,7 @@ APPROVAL_STALE = "stale"
 APPROVAL_MISSING = "missing"
 
 CREW_STOP_FILE = ".kitt/crew-stop.json"
+KITT_DIR_GITIGNORE = ".kitt/.gitignore"
 CREW_STOP_STATES: tuple[str, ...] = ("blocked", "escalated", "complete")
 
 
@@ -715,16 +720,18 @@ def record_crew_stop(directory: str, state: str, req_id: str = "", reason: str =
     """Record why the crew orchestrator stopped, for ``autorun.sh`` to read.
 
     Call this immediately before printing the ``## Crew Escalation:``
-    or ``## Crew Backlog Complete`` line. ``autorun.sh`` deletes the
-    file before each session and, after the session ends, stops on the
-    recorded state instead of resuming: ``blocked`` exits 3,
-    ``escalated`` exits 4, ``complete`` exits 5.
+    or ``## Crew Backlog Complete`` line. ``autorun.sh`` never deletes
+    the file: it stops on the recorded state, after the session that
+    wrote it and before any later session while the file is there.
+    ``blocked`` exits 3, ``escalated`` 4, ``complete`` 5.
+    :func:`clear_crew_stop` deletes it once the crew takes up work again.
 
     Writes ``<directory>/.kitt/crew-stop.json`` atomically as
     ``{"state", "req_id", "reason", "recorded_at"}`` (``recorded_at``
     is an ISO 8601 UTC timestamp), creating ``.kitt/`` when it is
-    missing, and makes sure the directory's ``.gitignore`` lists the
-    file.
+    missing, and a ``.kitt/.gitignore`` holding ``*`` when there is
+    none, so nothing in ``.kitt/`` is committed. The project's own
+    ``.gitignore`` is never touched.
 
     Args:
         directory: Absolute path of the directory the session was
@@ -740,13 +747,8 @@ def record_crew_stop(directory: str, state: str, req_id: str = "", reason: str =
         ``directory``, a missing directory, an unknown ``state``, and a
         write the filesystem refuses are errors, and nothing is written.
     """
-    root = Path(directory).expanduser()
+    root, errors = _launch_directory(directory)
     target = root / CREW_STOP_FILE
-    errors: list[str] = []
-    if not root.is_absolute():
-        errors.append(f"directory must be absolute, got {directory!r}")
-    elif not root.is_dir():
-        errors.append(f"directory not found: {root}")
     if state not in CREW_STOP_STATES:
         errors.append(f"state must be one of {', '.join(CREW_STOP_STATES)}, got {state!r}")
     if not errors:
@@ -757,14 +759,59 @@ def record_crew_stop(directory: str, state: str, req_id: str = "", reason: str =
             "recorded_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
         }
         data = (json.dumps(record, indent=2) + "\n").encode("utf-8")
+        ignore = root / KITT_DIR_GITIGNORE
         try:
             target.parent.mkdir(exist_ok=True)
+            if not ignore.exists():
+                atomic_write_bytes(ignore, b"*\n")
             atomic_write_bytes(target, data)
         except OSError as e:
             errors.append(f"could not write {target}: {e}")
-        else:
-            ensure_gitignored(root, CREW_STOP_FILE)
     return json.dumps({"ok": not errors, "path": str(target), "errors": errors}, indent=2)
+
+
+def clear_crew_stop(directory: str) -> str:
+    """Delete the crew stop record, so ``autorun.sh`` runs the next session.
+
+    Call this at session start, and whenever the crew resumes work after
+    the operator answers an escalation. While the record exists
+    ``autorun.sh`` exits on it before starting a session.
+
+    Args:
+        directory: Absolute path of the directory the session was
+            launched in (autorun's ``WORK_DIR``).
+
+    Returns:
+        JSON: ``{"ok": bool, "path", "cleared": bool, "errors": [...]}``.
+        ``cleared`` is true when a record was deleted and false when
+        there was none, which is not an error. A relative or missing
+        ``directory`` and a delete the filesystem refuses are errors.
+    """
+    root, errors = _launch_directory(directory)
+    target = root / CREW_STOP_FILE
+    cleared = False
+    if not errors:
+        try:
+            target.unlink()
+            cleared = True
+        except FileNotFoundError:
+            pass
+        except OSError as e:
+            errors.append(f"could not delete {target}: {e}")
+    return json.dumps(
+        {"ok": not errors, "path": str(target), "cleared": cleared, "errors": errors}, indent=2
+    )
+
+
+def _launch_directory(directory: str) -> tuple[Path, list[str]]:
+    """``directory`` as a path, with an error unless it is an existing absolute directory."""
+    root = Path(directory).expanduser()
+    errors: list[str] = []
+    if not root.is_absolute():
+        errors.append(f"directory must be absolute, got {directory!r}")
+    elif not root.is_dir():
+        errors.append(f"directory not found: {root}")
+    return root, errors
 
 
 def register(mcp: FastMCP) -> None:
@@ -777,3 +824,4 @@ def register(mcp: FastMCP) -> None:
     mcp.tool()(set_req_status)
     mcp.tool()(next_ready_req)
     mcp.tool()(record_crew_stop)
+    mcp.tool()(clear_crew_stop)

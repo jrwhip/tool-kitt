@@ -31,6 +31,7 @@ EXPECTED_TOOLS = [
     "check_mcp_servers_for_malware",
     "check_req_approval",
     "check_routing_evals",
+    "clear_crew_stop",
     "create_handoff",
     "curate_learnings",
     "detect_stack",

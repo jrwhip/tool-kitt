@@ -152,6 +152,26 @@ def additional_context_output(harness: Harness, event: str, text: str) -> dict[s
     return {"hookSpecificOutput": {"hookEventName": event, "additionalContext": text}}
 
 
+def deny_output(harness: Harness, reason: str) -> dict[str, Any]:
+    """The pre-tool-use document that denies the call and tells the model why.
+
+    Claude Code nests the decision under ``hookSpecificOutput`` for
+    ``PreToolUse``; Copilot reads a top-level ``permissionDecision`` with
+    the ``permissionDecisionReason`` it requires on ``deny``. A handler
+    that lets a call through prints nothing: an explicit ``allow`` would
+    skip the harness's own permission prompt.
+    """
+    if harness == "copilot":
+        return {"permissionDecision": "deny", "permissionDecisionReason": reason}
+    return {
+        "hookSpecificOutput": {
+            "hookEventName": "PreToolUse",
+            "permissionDecision": "deny",
+            "permissionDecisionReason": reason,
+        }
+    }
+
+
 # -- Copilot transcript (events.jsonl) -------------------------------------
 #
 # GitHub documents ``transcriptPath`` on agentStop but not the file's

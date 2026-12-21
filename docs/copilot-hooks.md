@@ -1,7 +1,7 @@
 # kitt hooks on GitHub Copilot CLI
 
-kitt ships four hooks: git-branch-guard, prompt-log, capture-skill-trigger
-and token-usage. Each one runs on Claude Code and on GitHub Copilot CLI
+kitt ships five hooks: git-branch-guard, approval-guard, prompt-log,
+capture-skill-trigger and token-usage. Each one runs on Claude Code and on GitHub Copilot CLI
 from the same handler. The `kitt-configure-*` commands ship to Copilot as
 skills of the same name, so `/kitt-configure-git-guard` works on both.
 
@@ -20,6 +20,7 @@ each kitt hook uses it, and what is still a gap. Each fact is marked:
 | Hook | Copilot event | Status | Why |
 |---|---|---|---|
 | git-branch-guard | `preToolUse` | **Works** (bash only) | The payload and the deny output are documented. A command `preToolUse` hook fails closed. The handler is a bash + `jq` script, so it registers no `powershell` command, and native Windows sessions do not run it. |
+| approval-guard | `preToolUse` | **Works** (file tool arguments inferred) | The payload and the deny output are documented, and so are the tool names `create`, `edit`, `str_replace_editor` and `apply_patch`. Their argument names are not, so the handler reads both Claude's and the likely Copilot spellings. It catches its own errors and allows the call, because a crash would deny every tool call. |
 | capture-skill-trigger | `postToolUse` | **Works** | `postToolUse` documents a top-level `additionalContext`, which does not block. The handler counts calls itself, so it reads no transcript. |
 | prompt-log | `agentStop` | **Partial** (best effort) | `transcriptPath` is documented, but the transcript's format is not. The handler reads the `events.jsonl` shape that third-party parsers describe, and writes nothing if the shape does not match. |
 | token-usage | `postToolUse` | **Partial** | Copilot's hook payloads carry no token counts. The handler records per-tool calls (exact) and result sizes (exact characters, tokens estimated). Session totals are stored as `null`, never as zero. |
@@ -153,7 +154,7 @@ The VS Code-compatible payload uses `hook_event_name`, `session_id`,
 
 ## How each kitt hook uses this
 
-All three Python handlers import `hooks/kitt_hook_harness.py`, which sits
+All four Python handlers import `hooks/kitt_hook_harness.py`, which sits
 beside them. It detects the harness from the payload: `hook_event_name`
 means the Claude or VS Code-compatible shape, and camelCase keys such as
 `toolName`, `sessionId` or `transcriptPath` mean Copilot's native shape.
@@ -178,6 +179,23 @@ under "Claude Code changes".
   and no `powershell` command is registered. Native Windows Copilot
   sessions do not run the guard. WSL and Git Bash sessions are
   **[inferred]** to work.
+
+### approval-guard (preToolUse, works)
+
+- The handler filters tool names itself: `bash` and `powershell`, and the
+  file tools `edit`, `str_replace_editor`, `create` and `apply_patch`.
+  GitHub's hooks reference lists those names and maps them to Claude's
+  `Bash`, `Edit` and `Write` in PascalCase payloads. **[doc]** [hooks-ref]
+- GitHub does not document the file tools' arguments, so the handler
+  reads `path` or `file_path`, `old_str` or `old_string`, `new_str` or
+  `new_string`, and `file_text` or `content`. **[inferred]** An
+  `apply_patch` call is checked on the added lines of its patch text.
+- A deny is `{"permissionDecision":"deny","permissionDecisionReason":"..."}`
+  on one line, with exit 0. An allowed call prints nothing.
+- Fails open by design: the handler catches its own errors, allows the
+  call and writes a one-line warning to stderr. Copilot denies a call
+  whose `preToolUse` hook crashes, and an approval guard that blocks every
+  shell command on a bug costs more than the second layer it adds.
 
 ### capture-skill-trigger (postToolUse, works)
 

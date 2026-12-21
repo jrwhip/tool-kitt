@@ -477,6 +477,7 @@ NON_ARTIFACT_TOKENS: dict[str, str] = {
     "kitt-eval": "the git author name in evals/golden-req-3/prepare-run.sh",
     "kitt-skill-guard-v1": "the skill-guard scanner version string",
     "kitt-osv-check": "the OSV checker User-Agent",
+    "kitt-approval-guard": "Copilot hook file stem, .github/hooks/kitt-approval-guard.json",
     "kitt-capture-skill-trigger": (
         "Copilot hook file stem, .github/hooks/kitt-capture-skill-trigger.json"
     ),

@@ -30,6 +30,21 @@
       "fallbacks": [],
       "chain": "The upstream `angular-developer` skill (github.com/angular/skills; install it with `npx skills add https://github.com/angular/skills`)."
     },
+    "approval-guard-registration": {
+      "description": "Register the approval-guard hook in a project.",
+      "primary": {
+        "kind": "command",
+        "name": "kitt-configure-approval-guard",
+        "display": "`/kitt-configure-approval-guard`",
+        "artifact": "kitt-configure-approval-guard",
+        "plugin": "kitt-core",
+        "marketplace": "kitt-marketplace",
+        "install": "/plugin install kitt-core@kitt-marketplace",
+        "invoke": "/kitt-configure-approval-guard"
+      },
+      "fallbacks": [],
+      "chain": "Use `/kitt-configure-approval-guard`."
+    },
     "architecture": {
       "description": "Advise on system design before code is written.",
       "primary": {

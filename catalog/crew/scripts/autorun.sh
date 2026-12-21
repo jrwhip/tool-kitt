@@ -3,10 +3,10 @@
 #
 # Unattended-run loop for long AI CLI sessions. Detects rate-limit exits,
 # waits for the reset window, and resumes automatically. Stops and notifies
-# when the crew records a stop (a BLOCKED audit, an escalation to a person,
-# or a finished backlog), when a session that was not rate limited ends with
-# the auditor's BLOCKED verdict in its output, or when the CLI is asking for
-# human input. Otherwise exits with an informative code for supervised review.
+# when the crew has recorded a stop (a BLOCKED audit, an escalation to a
+# person, or a finished backlog), when a session ends with the auditor's
+# BLOCKED verdict in its output, or when the CLI is asking for human input.
+# Otherwise exits with an informative code for supervised review.
 #
 # Primary use case: long-running migration crews (legacy-migration pack's
 # scout to coder to tester to auditor loop, or any other multi-hour agent
@@ -59,16 +59,15 @@
 #   BLOCKED_PATTERN     Extended regex applied to the last 100 lines of
 #                       SESSION_OUTPUT to detect a BLOCKED audit verdict. On
 #                       match the script exits 3 instead of resuming, so the
-#                       loop never plows past a gate the auditor closed.
-#                       Rate-limit detection takes precedence: under
-#                       orchestrator triage a BLOCKED verdict the orchestrator
-#                       routed back to the crew can sit in the output of a
-#                       session that then hit its limit, and that session
-#                       waits and resumes. A BLOCKED audit that stops the crew
-#                       is in the crew stop record, which is read first. The
-#                       default matches the crew auditor's verdict line
-#                       ("## PR Readiness Verdict: BLOCKED") without matching
-#                       UNBLOCKED.
+#                       loop never plows past a gate the auditor closed. The
+#                       check runs before rate-limit detection, so it errs
+#                       toward stopping: under orchestrator triage a BLOCKED
+#                       verdict the orchestrator routed back to the crew can
+#                       sit in the output of a session that then hit its
+#                       limit, and that session exits 3 early rather than
+#                       waiting and resuming. The default matches the crew
+#                       auditor's verdict line ("## PR Readiness Verdict:
+#                       BLOCKED") without matching UNBLOCKED.
 #                       Default: "PR Readiness Verdict: *BLOCKED"
 #
 # ------------------------------------------------------------------------------
@@ -88,10 +87,11 @@
 #   CREW_STOP_FILE  The crew's stop record. The crew orchestrator writes it
 #                   (the record_crew_stop tool) when it stops for a person or
 #                   finishes a backlog, as JSON whose "state" is blocked,
-#                   escalated, or complete. The script deletes it before each
-#                   session, so only a stop recorded in that session counts.
-#                   Override it only for an orchestrator that records its
-#                   stops elsewhere.
+#                   escalated, or complete, and deletes it (clear_crew_stop)
+#                   when it takes up work again. The script never deletes
+#                   it: while it exists, autorun exits on it before starting
+#                   a session and after each one. Override it only for an
+#                   orchestrator that records its stops elsewhere.
 #                   Default: $WORK_DIR/.kitt/crew-stop.json
 #
 #   PROMPT_LOG      Optional prompt log file to append lifecycle entries to
@@ -116,20 +116,22 @@
 #       something the heuristics didn't classify)
 #   2   CLI explicitly asked for human input; autorun paused, review
 #       the session output and respond manually
-#   3   Audit gate BLOCKED; the crew recorded state "blocked", or session
+#   3   Audit gate BLOCKED; the stop record's state is "blocked", or session
 #       output matched BLOCKED_PATTERN, so autorun stopped instead of
 #       resuming past the auditor's verdict
-#   4   Crew escalation; the crew recorded state "escalated", so the
+#   4   Crew escalation; the stop record's state is "escalated", so the
 #       orchestrator stopped for a person. Read the reason in CREW_STOP_FILE
 #       or on the "## Crew Escalation:" line. A stop record whose state is
 #       unreadable or unknown also exits 4
-#   5   Backlog complete; the crew recorded state "complete"
+#   5   Backlog complete; the stop record's state is "complete"
 #   64  Usage error (WORK_DIR missing or not a directory)
 #
-# After each session the checks run in this order, and the first that applies
-# decides the exit: Ctrl+C (0), the crew stop record (3, 4, or 5), rate limit
-# (wait and resume), BLOCKED verdict in the output (3), needs input (2),
-# otherwise unclear (1).
+# A stop record that exists before a session exits 3, 4, or 5 without
+# starting one: answer the crew in the session, which clears the record when
+# it resumes, then rerun autorun. After each session the checks run in this
+# order, and the first that applies decides the exit: Ctrl+C (0), the crew
+# stop record (3, 4, or 5), BLOCKED verdict in the output (3), rate limit
+# (wait and resume), needs input (2), otherwise unclear (1).
 #
 # ------------------------------------------------------------------------------
 # Usage
@@ -149,7 +151,8 @@
 #
 # Backlog run: start the crew on the backlog in a session launched in the
 # project, answer its intake, then run the line below. It exits on the stop
-# the crew records (3, 4, or 5):
+# the crew records (3, 4, or 5); after answering the crew in the session,
+# run it again:
 #   WORK_DIR=/path/to/project ./autorun.sh
 #
 # ------------------------------------------------------------------------------
@@ -175,7 +178,7 @@ fi
 
 # Absolute from here on: every default below is derived from WORK_DIR, and the
 # script cds into it before the session runs.
-WORK_DIR="$(cd "$WORK_DIR" && pwd)"
+WORK_DIR="$(CDPATH= cd -- "$WORK_DIR" >/dev/null && pwd)"
 
 # ---- Defaults for optional variables -----------------------------------------
 
@@ -274,6 +277,12 @@ crew_stop_state() {
     grep -o '"state": *"[a-z]*"' "$CREW_STOP_FILE" 2>/dev/null | head -1 | sed 's/.*"\([a-z]*\)"$/\1/'
 }
 
+# One string field of the crew stop record as written (JSON escapes kept), or
+# nothing when it is absent.
+crew_stop_field() {
+    sed -nE 's/.*"'"$1"'": *"(([^"\\]|\\.)*)".*/\1/p' "$CREW_STOP_FILE" 2>/dev/null | head -1
+}
+
 # Detect a BLOCKED audit verdict in the last session's output. Resuming past
 # a closed gate would let the loop keep working on a PR the auditor rejected.
 # Case-sensitive on purpose: the verdict token is uppercase, and a loose match
@@ -327,11 +336,50 @@ notify() {
     osascript -e "display notification \"$1\" with title \"autorun.sh\" sound name \"Ping\"" 2>/dev/null
 }
 
+# Exit when the crew stop record exists; otherwise return. The record's state
+# picks the exit: blocked 3, complete 5, escalated 4. A record without a known
+# state still means the crew stopped, so it fails closed as an escalation (4):
+# a person looks. The record stays where it is; the crew clears it when it
+# takes up work again.
+exit_on_crew_stop() {
+    [ -e "$CREW_STOP_FILE" ] || return 0
+    local state=$(crew_stop_state)
+    local req=$(crew_stop_field req_id)
+    local reason=$(crew_stop_field reason)
+    local summary="${state:-unreadable} ${req:-backlog}"
+    if [ -n "$reason" ]; then
+        summary="$summary $reason"
+    fi
+    log "crew is stopped: $summary; resolve it in the session, then rerun"
+    log "Stop record: $CREW_STOP_FILE"
+    case "$state" in
+        blocked)
+            update_prompt_log "Crew stop recorded (blocked), autorun stopped" $SESSION_COUNT
+            notify "Audit gate BLOCKED. Autorun stopped."
+            exit 3
+            ;;
+        complete)
+            update_prompt_log "Crew stop recorded (complete), autorun stopped" $SESSION_COUNT
+            notify "Crew backlog complete."
+            exit 5
+            ;;
+        *)
+            update_prompt_log "Crew stop recorded (escalated), autorun stopped" $SESSION_COUNT
+            notify "Crew escalated. Autorun stopped."
+            exit 4
+            ;;
+    esac
+}
+
 # ---- Main loop ---------------------------------------------------------------
 
 SESSION_COUNT=0
 
 while true; do
+    # A stop the crew recorded and has not cleared: never start a session
+    # past it.
+    exit_on_crew_stop
+
     ((SESSION_COUNT++))
     log ""
     log "-------- Session $SESSION_COUNT Start --------"
@@ -341,10 +389,8 @@ while true; do
         update_prompt_log "Session resumed after rate limit reset" $SESSION_COUNT
     fi
 
-    # Clear previous session output, and any stop the crew recorded in an
-    # earlier session, so only this session's record decides the exit
+    # Clear previous session output
     > "$SESSION_OUTPUT"
-    rm -f "$CREW_STOP_FILE"
 
     # Pipe the resume message on stdin so the CLI continues working
     # autonomously after resume. The default CLI_RESUME_CMD uses -y to
@@ -362,35 +408,17 @@ while true; do
     fi
 
     # The crew recorded why it stopped; never resume past a recorded stop.
-    # A record without a known state still means the crew stopped, so it
-    # fails closed as an escalation: a person looks.
-    if [ -e "$CREW_STOP_FILE" ]; then
-        CREW_STOP_STATE=$(crew_stop_state)
-        case "$CREW_STOP_STATE" in
-            blocked)
-                log "BLOCKED: the crew recorded a BLOCKED audit in $CREW_STOP_FILE."
-                log "The audit gate is closed. Resolve the blockers, then resume manually."
-                update_prompt_log "Crew recorded a BLOCKED audit, autorun stopped" $SESSION_COUNT
-                notify "Audit gate BLOCKED. Autorun stopped."
-                exit 3
-                ;;
-            complete)
-                log "COMPLETE: the crew recorded the backlog complete in $CREW_STOP_FILE."
-                update_prompt_log "Crew recorded the backlog complete, autorun stopped" $SESSION_COUNT
-                notify "Crew backlog complete."
-                exit 5
-                ;;
-            escalated)
-                log "ESCALATED: the crew recorded an escalation in $CREW_STOP_FILE."
-                ;;
-            *)
-                log "ESCALATED: $CREW_STOP_FILE has no known state (\"$CREW_STOP_STATE\"); treating it as an escalation."
-                ;;
-        esac
-        log "The crew stopped for a person. Read the reason in $CREW_STOP_FILE, then resume manually."
-        update_prompt_log "Crew escalation recorded, autorun stopped" $SESSION_COUNT
-        notify "Crew escalated. Autorun stopped."
-        exit 4
+    exit_on_crew_stop
+
+    # BLOCKED audit verdict means stop; never resume past a closed gate.
+    # Checked before the rate limit, so a routed verdict left in a
+    # rate-limited session's output stops the loop early, never late.
+    if check_blocked; then
+        log "BLOCKED: session output matched BLOCKED_PATTERN (\"$BLOCKED_PATTERN\")."
+        log "The audit gate is closed. Resolve the blockers, then resume manually."
+        update_prompt_log "BLOCKED audit verdict detected, autorun stopped" $SESSION_COUNT
+        notify "Audit gate BLOCKED. Autorun stopped."
+        exit 3
     fi
 
     # Rate limit means wait and loop
@@ -404,15 +432,6 @@ while true; do
         notify "Rate limited. Resuming in ${WAIT_HOURS}h"
         sleep $DYNAMIC_WAIT
         continue
-    fi
-
-    # BLOCKED audit verdict means stop; never resume past a closed gate
-    if check_blocked; then
-        log "BLOCKED: session output matched BLOCKED_PATTERN (\"$BLOCKED_PATTERN\")."
-        log "The audit gate is closed. Resolve the blockers, then resume manually."
-        update_prompt_log "BLOCKED audit verdict detected, autorun stopped" $SESSION_COUNT
-        notify "Audit gate BLOCKED. Autorun stopped."
-        exit 3
     fi
 
     # CLI is asking for human direction; stop and notify

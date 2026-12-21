@@ -1172,7 +1172,7 @@ class TestCopilotTree:
         """The Claude block is dropped, the Copilot block kept, and no
         Claude registration instruction leaks into a Copilot skill."""
         skills = sorted(copilot_dir.glob("kitt-core/skills/kitt-configure-*/SKILL.md"))
-        assert len(skills) == 4, skills
+        assert len(skills) == 5, skills
         for path in skills:
             text = path.read_text(encoding="utf-8")
             assert "--harness copilot" in text, path
@@ -1213,7 +1213,13 @@ class TestCopilotTree:
         project by the configure skills, never globally by install."""
         hooks = copilot_dir / "kitt-core" / "hooks"
         names = {p.name for p in hooks.iterdir()}
-        for hook in ("capture-skill-trigger", "git-branch-guard", "prompt-log", "token-usage"):
+        for hook in (
+            "approval-guard",
+            "capture-skill-trigger",
+            "git-branch-guard",
+            "prompt-log",
+            "token-usage",
+        ):
             assert f"{hook}.HOOK.yaml" in names, hook
         assert "kitt_hook_harness.py" in names
         assert "git-branch-guard.sh" in names

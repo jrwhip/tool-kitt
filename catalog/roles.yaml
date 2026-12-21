@@ -295,6 +295,13 @@ roles:
       claude: [{kind: command, artifact: kitt-configure-git-guard}]
       copilot: [{kind: command, artifact: kitt-configure-git-guard}]
 
+  approval-guard-registration:
+    description: Register the approval-guard hook in a project.
+    retirable: false
+    providers:
+      claude: [{kind: command, artifact: kitt-configure-approval-guard}]
+      copilot: [{kind: command, artifact: kitt-configure-approval-guard}]
+
   # -- Stack references ------------------------------------------------------
 
   angular-framework-reference:

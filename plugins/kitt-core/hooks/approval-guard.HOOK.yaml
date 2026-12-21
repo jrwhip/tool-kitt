@@ -1,0 +1,31 @@
+# Deny a model's ordinary routes to writing a requirement approval stamp.
+#
+# One handler, two harnesses (payload shape detected at run time by
+# kitt_hook_harness.py):
+#
+# - Claude Code: PreToolUse on the shell and file-writing tools; a deny is
+#   hookSpecificOutput.permissionDecision. Commands the operator types
+#   with `!` are not tool calls, so the hook never sees them.
+# - Copilot CLI: preToolUse, top-level permissionDecision "deny" with the
+#   required permissionDecisionReason. Copilot's camelCase preToolUse has
+#   no documented matcher, so the handler filters tool names itself, as
+#   git-branch-guard does.
+#
+# Fails open on purpose. Copilot denies the call when a command
+# preToolUse hook crashes or exits non-zero, so an unhandled bug in this
+# guard would block every shell command. The handler therefore catches
+# its own errors, allows the call, and writes a one-line warning to
+# stderr. The guard is a second layer behind approve-reqs' terminal
+# confirmation, and neither layer stops a model that deliberately
+# disguises the write.
+name: approval-guard
+description: >-
+  Deny tool calls that write a requirement's approved stamp or run
+  approve-reqs; approvals are recorded by the operator in a terminal.
+handler: approval-guard-hook.py
+targets:
+  claude:
+    event: PreToolUse
+    matcher: Bash|Edit|Write|MultiEdit
+  copilot:
+    event: preToolUse

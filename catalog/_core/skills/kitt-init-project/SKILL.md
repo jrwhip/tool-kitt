@@ -63,10 +63,12 @@ Do NOT run during a crew run. This is setup, not runtime.
 7. **On confirm: run the writes in sequence**, surfacing each tool's output as it returns. Order matters because each step's success is a precondition for the next:
 
    a. `mcp__kitt__propose_kitt_yml` -> operator gates -> preview -> `mcp__kitt__write_kitt_yml`. The `kitt.yml` lands first because everything else references it. After the proposal returns, ask the operator once about the crew's two operator gates, explained plainly, with the attended setting as the default:
-      - **REQ review** (`req_review`). `per_run` (default): you approve each requirement when its crew run starts. `pre_approved`: you read a batch of requirements ahead of time (`/kitt-draft-req` shows each one) and approve them by running `approve-reqs.sh` from your terminal, and a run proceeds on any requirement whose recorded approval still matches its text; editing a requirement voids its approval.
+      - **REQ review** (`req_review`). `per_run` (default): you approve each requirement when its crew run starts. `pre_approved`: you read a batch of requirements ahead of time (`/kitt-draft-req` shows each one) and approve them by running `approve-reqs.sh` from your terminal, and a run proceeds on any requirement whose recorded approval still matches its text; editing a requirement voids its approval. The terminal confirmation keeps a model's ordinary shell use from recording an approval, but it does not make a forged one impossible.
       - **Blocker triage** (`blocker_triage`). `operator` (default): a failed audit waits for you to assign each blocker. `orchestrator`: each blocker goes to the agent the auditor named as its owner, and you are called only for blockers that need a human decision or survive two fix cycles.
 
       The proposal carries a `crew.gates` block at the attended defaults: set its two values to the operator's answer (keep both keys even when they stay at the defaults, so the choice is visible, and drop the block's TODO comments, which the answer settles), show the result verbatim, and on the operator's yes write exactly that text.
+
+      When the answer is `req_review: pre_approved`, also offer the approval guard, {{role:approval-guard-registration}}: a hook that denies a model's tool calls that write an `approved:` stamp or run `approve-reqs`, as a second layer behind the script's terminal confirmation. Say plainly that neither layer makes a forged approval impossible for a model that deliberately works around them. The operator runs the command; record the answer in the tracking document once step (c) has written it, as the crew records its other hook offers, so the crew does not ask again.
 
    b. `mcp__kitt__write_spec_stubs` with three arguments: `target_dir` (the absolute target directory), `detection_json` (the `detect_stack` output verbatim), and `target_path` (the target's path relative to the workspace exactly as it appears in the detection's `targets` list, `.` for the workspace root). All three are required; the tool picks the per-stack template from the profile that `target_path` names. Stack-appropriate specs land in `<target>/specs/`.
 
@@ -91,6 +93,7 @@ Do NOT run during a crew run. This is setup, not runtime.
 10. **Print the operator-action followups** that the skill itself cannot run (those would change ~/.claude.json or install global packages):
     - The exact `/plugin install <pack>@kitt-marketplace` invocations to install missing KITT packs.
     - The exact MCP install commands for any missing external MCPs.
+    - {{role:approval-guard-registration}}, when the operator accepted the approval guard in step 7a.
     - The reminder to restart Claude Code so the new agents / skills / MCP tools register.
 </procedure>
 

@@ -175,6 +175,11 @@ artifacts:
       date: 2026-12-08
       replaced_by: "base model (both harnesses)"
       reason: "overlap map DROP: a TO-DOS.md convention the model follows on request"
+  kitt-configure-approval-guard:
+    kind: command
+    pack: _core
+    ships: [claude, copilot]
+    roles: [approval-guard-registration]
   kitt-configure-capture-skill-hook:
     kind: command
     pack: _core
@@ -311,6 +316,11 @@ artifacts:
       date: 2026-12-08
       replaced_by: "role simplify -> /simplify (Claude Code); vendored code-simplifier agent (Copilot CLI)"
       reason: "overlap map REPLACE: generic refactoring catalogue"
+  approval-guard:
+    kind: hook
+    pack: _core
+    ships: [claude, copilot]
+    roles: []
   capture-skill-trigger:
     kind: hook
     pack: _core

@@ -51,6 +51,7 @@ from kitt.tools._crew_gates import DEFAULT_GATES, parse_gates
 from kitt.tools.crew_reqs import (
     approve_reqs,
     check_req_approval,
+    clear_crew_stop,
     next_ready_req,
     record_crew_stop,
     requirement_hash,
@@ -788,15 +789,22 @@ class TestRecordCrewStop:
         assert record["state"] == "complete"
         assert record["req_id"] == ""
 
-    def test_gitignores_the_record(self, tmp_path):
+    def test_gitignores_the_kitt_directory_and_leaves_the_project_gitignore(self, tmp_path):
         (tmp_path / ".gitignore").write_text("build/\n", encoding="utf-8")
         record_crew_stop(str(tmp_path), "escalated")
+        assert (tmp_path / ".kitt" / ".gitignore").read_text(encoding="utf-8") == "*\n"
+        assert (tmp_path / ".gitignore").read_text(encoding="utf-8") == "build/\n"
+
+    def test_creates_no_project_gitignore(self, tmp_path):
+        record_crew_stop(str(tmp_path), "complete")
+        assert not (tmp_path / ".gitignore").exists()
+
+    def test_keeps_an_existing_kitt_directory_gitignore(self, tmp_path):
+        (tmp_path / ".kitt").mkdir()
+        (tmp_path / ".kitt" / ".gitignore").write_text("crew-stop.json\n", encoding="utf-8")
         record_crew_stop(str(tmp_path), "escalated")
-        text = (tmp_path / ".gitignore").read_text(encoding="utf-8")
-        assert text.startswith("build/\n")
-        assert [line for line in text.splitlines() if line == ".kitt/crew-stop.json"] == [
-            ".kitt/crew-stop.json"
-        ]
+        text = (tmp_path / ".kitt" / ".gitignore").read_text(encoding="utf-8")
+        assert text == "crew-stop.json\n"
 
     @pytest.mark.parametrize("state", ["BLOCKED", "done", "", "escalated "])
     def test_unknown_state_is_an_error_and_writes_nothing(self, tmp_path, state):
@@ -817,3 +825,32 @@ class TestRecordCrewStop:
         assert result["ok"] is False
         assert "directory not found" in result["errors"][0]
         assert not (tmp_path / "absent").exists()
+
+
+class TestClearCrewStop:
+    def test_deletes_the_record(self, tmp_path):
+        record_crew_stop(str(tmp_path), "escalated", "REQ-A-1", "spec contradicts the REQ")
+        target = tmp_path / ".kitt" / "crew-stop.json"
+        result = json.loads(clear_crew_stop(str(tmp_path)))
+        assert result == {"ok": True, "path": str(target), "cleared": True, "errors": []}
+        assert not target.exists()
+        assert (tmp_path / ".kitt" / ".gitignore").exists()
+
+    def test_no_record_is_not_an_error(self, tmp_path):
+        result = json.loads(clear_crew_stop(str(tmp_path)))
+        assert result["ok"] is True
+        assert result["cleared"] is False
+
+    def test_relative_directory_is_an_error(self, tmp_path, monkeypatch):
+        monkeypatch.chdir(tmp_path)
+        record_crew_stop(str(tmp_path), "escalated")
+        result = json.loads(clear_crew_stop("."))
+        assert result["ok"] is False
+        assert result["cleared"] is False
+        assert "must be absolute" in result["errors"][0]
+        assert (tmp_path / ".kitt" / "crew-stop.json").exists()
+
+    def test_missing_directory_is_an_error(self, tmp_path):
+        result = json.loads(clear_crew_stop(str(tmp_path / "absent")))
+        assert result["ok"] is False
+        assert "directory not found" in result["errors"][0]

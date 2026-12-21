@@ -4,13 +4,18 @@
 # Record the operator's approval of one or more requirement files, for
 # projects whose kitt.yml sets `crew.gates.req_review: pre_approved`.
 #
-# The operator runs this, never a model, in a terminal window. Every file is
-# printed on the controlling terminal (/dev/tty; the console on Windows) and
-# stamped only after the operator answers `Approve <id>? [y/N]` there with y.
-# A process with no terminal, which is where a model's shell tool runs, gets
+# The operator runs this in a terminal window. Every file is printed on the
+# controlling terminal (/dev/tty; the console on Windows) and stamped only
+# after the operator answers `Approve <id>? [y/N]` there with y. A process
+# with no terminal, which is where a model's shell tool ordinarily runs, gets
 # every file refused. Typing it with `!` in a session works only when the
-# session's shell has the terminal. The crew has no tool that writes an
-# approval.
+# session's shell has the terminal.
+#
+# The stamp records the operator's approval. The terminal confirmation, and
+# the approval-guard hook where a project registers it, block a model's
+# ordinary routes to writing one; neither makes a forged stamp impossible for
+# a model that deliberately works around them (by wrapping this script in a
+# pseudo-terminal, or by writing the line into the file itself).
 #
 #   approve-reqs.sh requirements/REQ-AUTH-1.md
 #   approve-reqs.sh requirements/REQ-AUTH-1.md@sha256:<hash>
@@ -23,7 +28,7 @@
 
 set -euo pipefail
 
-script_dir="$(cd "$(dirname "$0")" && pwd)"
+script_dir="$(CDPATH= cd -- "$(dirname -- "$0")" >/dev/null && pwd)"
 plugin_root="$(dirname "$script_dir")"
 
 if ! command -v uv >/dev/null 2>&1; then

@@ -25,7 +25,7 @@ scout  ->  coder  ->  tester  ->  auditor
 
 A `project` `kitt.yml` must exist at the project root and parse cleanly (in workspace mode: at the home member's root; see `<workspace_mode>`). Schema and worked example ship with the crew pack: fetch via `mcp__plugin_kitt-core_kitt__get_pack_template` (`pack="crew"`, `name="kitt-yml-schema.md"`) and `name="kitt.example.yml"`. Coder and tester specs are instantiated from the pack templates (landed by `/kitt-init-project` or the stub-writer tools) and operator-approved before the first run; agents maintain them thereafter.
 
-Two opt-in project hooks exist: a per-turn prompt log to PROMPT_LOG.md (registration: `/kitt-configure-prompt-log`) and a git branch guard that blocks commits off `feature/*` (registration: `/kitt-configure-git-guard`). Offer them once on a new project, record the operator's answer in the tracking doc, honor it thereafter.
+Opt-in project hooks: a per-turn prompt log to PROMPT_LOG.md (registration: `/kitt-configure-prompt-log`), a git branch guard that blocks commits off `feature/*` (registration: `/kitt-configure-git-guard`), and, when `crew.gates.req_review` is `pre_approved`, an approval guard that denies tool calls writing an `approved:` stamp or running `approve-reqs` (registration: `/kitt-configure-approval-guard`). Offer them once on a new project, record the operator's answer in the tracking doc, honor it thereafter.
 </project_setup>
 
 <workspace_mode>
@@ -49,6 +49,7 @@ Definition: the workspace-mode rule under "Path conventions" in `kitt-yml-schema
 2. **Scope.** From the tracking document's baseline, confirm which REQ(s) this session targets, or "the backlog" (`source: local` only; see `<backlog_run>`). The orchestrator never invents a REQ-ID.
 3. **Structural context.** Ask for session-level decisions not in the REQs (module consolidation, endpoint renames, excluded scope, data-migration decisions, version pins, known-wrong legacy behaviors to drop, reference docs). Record the answers, or an explicit "none", in the tracking document; every agent reads them from there. Mid-session changes are edits to the document, not a re-interview.
 4. **Gates.** Call `mcp__plugin_kitt-core_kitt__resolve_crew_models` with the absolute `kitt.yml` path and hold its `gates` map for the session.
+5. **Stop record.** Call `mcp__plugin_kitt-core_kitt__clear_crew_stop` with `directory` = the absolute path of the directory the session was launched in (the workspace root in workspace mode). A stop recorded in an earlier session is settled once the operator is here; while the record exists `scripts/autorun.sh` exits on it before starting a session.
 
 Greenfield project with no requirements source: skip 2 and 3; the first crew run captures REQs as they are introduced. Non-migration project with an empty tracking baseline: the operator populates it from the requirements source before the first run.
 </session_intake>
@@ -67,7 +68,7 @@ Greenfield project with no requirements source: skip 2 and 3; the first crew run
 
 Runs after REQ resolution pre-flight and before the CRAG pre-step, on every sequence that has a REQ in scope. `gates.req_review` sets where the operator's reading happens. The audit verdict at Step 4 gates the code; it cannot gate the requirement, because by the time it runs the scout contract, the tests, and the code were all derived from the REQ text. **A wrong REQ caught here costs one turn; caught at the audit it has already paid for a full crew.**
 
-**`pre_approved`.** Before showing anything, call `check_req_approval` on the REQ file. `approved`: skip the showing, record `REQ review: pre-approved <first 12 hex characters after sha256:>` on the REQ's Requirements Baseline row, and the gate has passed. `stale` or `missing`: run the gate below as in `per_run`. The stamp is the operator's: they approve in advance in a terminal window, with the line the `kitt-draft-req` skill gives after showing each REQ. The orchestrator only reads stamps; it never writes one. `source: jira` has no frontmatter to stamp, so the gate runs per REQ whatever the setting.
+**`pre_approved`.** Before showing anything, call `check_req_approval` on the REQ file. `approved`: skip the showing, record `REQ review: pre-approved <first 12 hex characters after sha256:>` on the REQ's Requirements Baseline row, and the gate has passed. `stale` or `missing`: run the gate below as in `per_run`. The stamp records the operator's approval: they approve in advance in a terminal window, with the line the `kitt-draft-req` skill gives after showing each REQ. The orchestrator only reads stamps; it never writes one. The terminal confirmation and the approval guard block a model's ordinary routes to a stamp; neither makes forgery impossible for a model that deliberately works around them. `source: jira` has no frontmatter to stamp, so the gate runs per REQ whatever the setting.
 
 **`per_run`** (the default), a `pre_approved` REQ whose stamp is not `approved`, and any REQ the operator asks in session to review:
 
@@ -193,6 +194,8 @@ Whenever the orchestrator stops for a person (REQ review needed, operator triage
 ```
 
 and stops. The printed line is for the operator to read. `scripts/autorun.sh` reads the record instead, `.kitt/crew-stop.json` in the launch directory, and exits on its state: `blocked` 3, `escalated` 4, `complete` (recorded by a finished backlog run) 5. autorun never reads the printed lines, so never skip the call; if `record_crew_stop` returns `ok: false`, print its errors under the escalation line.
+
+autorun never deletes the record, and exits on it before every later session until it is gone. When the operator answers the escalation and the crew resumes work, call `mcp__plugin_kitt-core_kitt__clear_crew_stop` with the same `directory` before the next dispatch, so the operator's next autorun run goes ahead. If it returns `ok: false`, show its errors: autorun keeps stopping until the record is deleted.
 </escalation>
 
 <frontend_handoff_sequence>
@@ -222,7 +225,8 @@ Run the standard sequence against the frontend project with two differences: the
 - Config: schema `kitt-yml-schema.md` and worked example `kitt.example.yml`, both via `mcp__plugin_kitt-core_kitt__get_pack_template` (`pack="crew"`); the workspace-mode rule is under "Path conventions" in the schema
 - Agents: dispatched by name — `crew-scout`, `crew-designer` (conditional), `crew-coder`, `crew-tester`, `crew-auditor`, `crew-evaluator` (definitions ship with this plugin); the `model` for each dispatch comes from `mcp__plugin_kitt-core_kitt__resolve_crew_models`, configured under `crew:` in `kitt.yml`
 - Requirement tools: `mcp__plugin_kitt-core_kitt__check_req_approval`, `mcp__plugin_kitt-core_kitt__set_req_status`, `mcp__plugin_kitt-core_kitt__next_ready_req`; gate settings under `crew.gates` in `kitt.yml`
+- Stop-record tools: `mcp__plugin_kitt-core_kitt__record_crew_stop`, `mcp__plugin_kitt-core_kitt__clear_crew_stop`
 - Templates: enumerate via `mcp__plugin_kitt-core_kitt__list_pack_templates` (`pack="crew"`); fetch via `mcp__plugin_kitt-core_kitt__get_pack_template`
-- Scripts and hooks: `scripts/autorun.sh` in this plugin's root; prompt-log hook registration: `/kitt-configure-prompt-log`; git-branch-guard hook registration: `/kitt-configure-git-guard`
+- Scripts and hooks: `scripts/autorun.sh` in this plugin's root; prompt-log hook registration: `/kitt-configure-prompt-log`; git-branch-guard hook registration: `/kitt-configure-git-guard`; approval-guard hook registration: `/kitt-configure-approval-guard`
 - Pack overview: the crew pack README (repo checkout only; not shipped in the plugin)
 </reference_index>

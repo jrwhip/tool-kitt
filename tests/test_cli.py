@@ -594,8 +594,35 @@ class TestApproveReqs:
             ("\u200e", "\\u200e"),
             ("\u2028", "\\u2028"),
             ("\ufeff", "\\ufeff"),
+            ("\ufe0f", "\\ufe0f"),
+            ("\ufe00", "\\ufe00"),
+            ("\U000e0100", "\\U000e0100"),
+            ("\U000e01ef", "\\U000e01ef"),
+            ("\u034f", "\\u034f"),
+            ("\u115f", "\\u115f"),
+            ("\u1160", "\\u1160"),
+            ("\u3164", "\\u3164"),
+            ("\uffa0", "\\uffa0"),
+            ("\u2800", "\\u2800"),
         ],
-        ids=["tag-characters", "language-tag", "zero-width-space", "lrm", "line-separator", "bom"],
+        ids=[
+            "tag-characters",
+            "language-tag",
+            "zero-width-space",
+            "lrm",
+            "line-separator",
+            "bom",
+            "variation-selector-16",
+            "variation-selector-1",
+            "variation-selector-supplement-first",
+            "variation-selector-supplement-last",
+            "combining-grapheme-joiner",
+            "hangul-choseong-filler",
+            "hangul-jungseong-filler",
+            "hangul-filler",
+            "halfwidth-hangul-filler",
+            "braille-blank",
+        ],
     )
     def test_invisible_characters_print_as_escapes_with_a_warning(
         self, tmp_path: Path, capsys: pytest.CaptureFixture[str], raw: str, escape: str
@@ -609,6 +636,40 @@ class TestApproveReqs:
         assert f"warning: {path} contains invisible or control characters" in out
         assert f"Do the{escape} thing." in out
         assert raw not in out
+
+    @pytest.mark.parametrize(
+        ("raw", "escape"),
+        [
+            ("Do the \u0301\u0301thing.", "Do the \\u0301\\u0301thing."),
+            ("Do the\t\u0302 thing.", "Do the\t\\u0302 thing."),
+            ("Do the thing.\n\u0300more", "Do the thing.\n\\u0300more"),
+        ],
+        ids=["after-a-space", "after-a-tab", "at-a-line-start"],
+    )
+    def test_a_nonspacing_mark_with_no_base_is_escaped(
+        self, tmp_path: Path, capsys: pytest.CaptureFixture[str], raw: str, escape: str
+    ):
+        path = tmp_path / "REQ-CLI-1.md"
+        path.write_bytes(REQ_TEXT.replace("Do the thing.", raw).encode("utf-8"))
+
+        assert cli.main(["approve-reqs", "--dry-run", str(path)]) == 0
+
+        out = capsys.readouterr().out
+        assert f"warning: {path} contains invisible or control characters" in out
+        assert escape in out
+
+    def test_a_nonspacing_mark_on_a_letter_prints_as_written(
+        self, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+    ):
+        path = tmp_path / "REQ-CLI-1.md"
+        text = REQ_TEXT.replace("Do the thing.", "Do the cafe\u0301 thing.")
+        path.write_bytes(text.encode("utf-8"))
+
+        assert cli.main(["approve-reqs", "--dry-run", str(path)]) == 0
+
+        out = capsys.readouterr().out
+        assert "warning:" not in out
+        assert "cafe\u0301" in out
 
     def test_a_leading_byte_order_mark_prints_without_a_warning(
         self, tmp_path: Path, capsys: pytest.CaptureFixture[str]

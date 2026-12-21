@@ -235,12 +235,18 @@ def build_parser() -> argparse.ArgumentParser:
             "y or yes stamp `approved: sha256:<hex>` into its frontmatter. "
             "Every file is confirmed on the terminal, given as PATH or as "
             "PATH@HASH; PATH@HASH is refused without asking when the file no "
-            "longer hashes to HASH. Invisible and control characters other "
-            "than newline and tab are printed as visible escapes, with a "
-            "warning naming the file. Run it yourself in a terminal window: "
-            "with no terminal to open (a model's shell tool, a CI job) every "
-            "file is refused. On Windows it needs a console. Exits non-zero "
-            "if any file was not approved."
+            "longer hashes to HASH. Invisible, blank-rendering and control "
+            "characters other than newline and tab (variation selectors, "
+            "Hangul fillers, a combining mark with no letter under it) are "
+            "printed as visible escapes, with a warning naming the file. Run "
+            "it yourself in a terminal window: a process with no terminal to "
+            "open (a CI job, a model's shell tool as it ordinarily runs) gets "
+            "every file refused. The "
+            "confirmation blocks a model's ordinary route to a stamp; it does "
+            "not make a forged stamp impossible for a model that deliberately "
+            "works around it, through a pseudo-terminal for instance. On "
+            "Windows it needs a console. Exits non-zero if any file was not "
+            "approved."
         ),
     )
     approve_parser.add_argument(
@@ -347,6 +353,16 @@ def _split_req_arg(arg: str) -> tuple[Path, str | None]:
 # read differently from the bytes being stamped.
 _INVISIBLE_CATEGORIES = frozenset({"Cc", "Cf", "Zl", "Zp", "Co", "Cn"})
 
+# Code points outside those categories that render as nothing or as blank
+# space: the combining grapheme joiner, the Hangul fillers, and the blank
+# Braille pattern.
+_INVISIBLE_CODEPOINTS = frozenset({0x034F, 0x115F, 0x1160, 0x3164, 0xFFA0, 0x2800})
+
+
+def _is_variation_selector(code: int) -> bool:
+    """U+FE00 to U+FE0F, or the supplement U+E0100 to U+E01EF."""
+    return 0xFE00 <= code <= 0xFE0F or 0xE0100 <= code <= 0xE01EF
+
 
 def _escape_char(char: str) -> str:
     """``char`` as a visible escape: ``\\r``, ``\\x1b``, ``\\u202e``, ``\\U000e0041``."""
@@ -361,23 +377,36 @@ def _escape_char(char: str) -> str:
 def _visible_text(text: str) -> tuple[str, bool]:
     """``text`` with every character that does not show as itself escaped.
 
-    That is every character in :data:`_INVISIBLE_CATEGORIES` but newline
-    and tab. A ``\\r`` directly before a ``\\n`` is a CRLF line ending and
-    is kept as written, and so is a byte order mark that starts the
-    text; a lone ``\\r`` and a byte order mark anywhere else are escaped.
-    Returns the printable text and whether anything was escaped.
+    Escaped: every character in :data:`_INVISIBLE_CATEGORIES` but newline
+    and tab, every code point in :data:`_INVISIBLE_CODEPOINTS`, every
+    variation selector, and a nonspacing mark (``Mn``) with nothing
+    visible to attach to: at the start of the text or a line, after
+    whitespace, or after another mark escaped for that reason. A ``\\r``
+    directly before a ``\\n`` is a CRLF line ending and is kept as
+    written, and so is a byte order mark that starts the text; a lone
+    ``\\r`` and a byte order mark anywhere else are escaped. Returns the
+    printable text and whether anything was escaped.
     """
     import unicodedata
 
     out: list[str] = []
     found = False
+    loose_mark = False
     for i, char in enumerate(text):
         kept = (
             char in "\n\t"
             or (char == "\r" and text[i + 1 : i + 2] == "\n")
             or (char == "\ufeff" and i == 0)
         )
-        if not kept and unicodedata.category(char) in _INVISIBLE_CATEGORIES:
+        code = ord(char)
+        category = unicodedata.category(char)
+        loose_mark = category == "Mn" and (i == 0 or text[i - 1].isspace() or loose_mark)
+        if not kept and (
+            category in _INVISIBLE_CATEGORIES
+            or code in _INVISIBLE_CODEPOINTS
+            or _is_variation_selector(code)
+            or loose_mark
+        ):
             out.append(_escape_char(char))
             found = True
         else:
@@ -413,7 +442,10 @@ def _open_terminal() -> _Terminal:
     ``/dev/tty`` on POSIX, the console (``CONIN$``, ``CONOUT$``) on
     Windows. This is the terminal of the person who ran the command,
     whatever stdin and stdout are connected to; a process without one
-    (a model's shell tool, a CI job) cannot open it.
+    (a CI job, a model's shell tool as it ordinarily runs) cannot open
+    it. A process that runs under a pseudo-terminal (``script``,
+    ``expect``) has one, so this separates a terminal from a pipe, not
+    the operator from a model.
     """
     if sys.platform == "win32":
         names = ("CONIN$", "CONOUT$")
@@ -448,14 +480,18 @@ def _run_approve_reqs(args: argparse.Namespace) -> int:
     :func:`_open_terminal`), not on stdin: the file and its current hash
     are printed there and ``Approve <id>? [y/N]`` is read from there,
     for a bare PATH and PATH@HASH alike. A process with no terminal,
-    which is where a model's shell tool runs, gets every file refused.
+    which is where a model's shell tool ordinarily runs, gets every file
+    refused; one that brings its own pseudo-terminal does not, so the
+    confirmation blocks a model's ordinary route to a stamp without
+    making a forged one impossible.
     PATH@HASH is refused without asking when the file no longer hashes
     to HASH. The hash printed is computed from the same read of the file
     as the text printed, and is the ``expected_hash`` passed to
     :func:`~kitt.tools.crew_reqs.approve_reqs`, so an edit landing
     between the showing and the stamp is refused rather than approved.
-    Invisible characters are printed escaped, so what the operator reads
-    is every character being stamped. ``--dry-run`` prints to stdout,
+    Characters that do not show as themselves are printed escaped (see
+    :func:`_visible_text`), so what the operator reads is every
+    character being stamped. ``--dry-run`` prints to stdout,
     stamps nothing, and needs no terminal.
     """
     import json

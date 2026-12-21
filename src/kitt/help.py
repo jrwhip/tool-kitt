@@ -21,7 +21,7 @@ from .catalog import (
 HELP_TOPICS = {
     "overview": "What KITT is, and what it deliberately is not",
     "packs": "The seven catalog packs and the profiles over them",
-    "tools": "The 27 MCP tools, by group",
+    "tools": "The 28 MCP tools, by group",
     "cli": "The kitt command line surface",
     "learnings": "The learnings corpus, retrieval, and curation",
 }
@@ -84,7 +84,7 @@ def _help_overview(workspace: Path | None = None) -> str:
         "",
         "Two halves:",
         "",
-        "  MCP server   27 tools. Every one is deterministic work the model",
+        "  MCP server   28 tools. Every one is deterministic work the model",
         "               cannot do from context alone: reading and writing a",
         "               shared corpus, validating a contract against a",
         "               schema, scanning files, scoring routing fixtures.",
@@ -162,7 +162,7 @@ def _help_packs(workspace: Path | None = None) -> str:
 
 def _help_tools(workspace: Path | None = None) -> str:
     lines = [
-        "MCP TOOLS (27)",
+        "MCP TOOLS (28)",
         "",
         "LEARNINGS (5)",
         "",
@@ -175,7 +175,7 @@ def _help_tools(workspace: Path | None = None) -> str:
         "                          corpus (angular, fastapi, turbo-jam).",
         "  curate_learnings        Deduplicate and compact an existing corpus.",
         "",
-        "CREW SUBSTRATE (12)",
+        "CREW SUBSTRATE (13)",
         "",
         "  detect_stack            Scan a workspace and return detection JSON.",
         "  propose_kitt_yml        Turn detection JSON into a proposed kitt.yml.",
@@ -195,6 +195,8 @@ def _help_tools(workspace: Path | None = None) -> str:
         "  next_ready_req          Next REQ a backlog run should take.",
         "  record_crew_stop        Write .kitt/crew-stop.json (blocked |",
         "                          escalated | complete) for autorun.sh.",
+        "  clear_crew_stop         Delete it when the crew takes up work",
+        "                          again, so autorun.sh runs the next session.",
         "",
         "  detect_stack feeds propose_kitt_yml and write_kitt_yml; both",
         "  require its output as `detection_json`.",
@@ -258,8 +260,11 @@ def _help_cli(workspace: Path | None = None) -> str:
         "                                   PATH@HASH also refuses a file that",
         "                                   no longer hashes to HASH. With no",
         "                                   terminal every file is refused.",
-        "                                   Operator-only; no MCP tool writes",
-        "                                   an approval.",
+        "                                   For the operator; no MCP tool",
+        "                                   writes an approval. The terminal",
+        "                                   check and the approval-guard hook",
+        "                                   block a model's ordinary routes to",
+        "                                   a stamp, not a deliberate forgery.",
         "",
         "FLAGS",
         "",

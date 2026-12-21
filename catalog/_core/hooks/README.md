@@ -18,6 +18,7 @@ Porting a Claude hook to another CLI is not a config change: the event name, con
 |---|---|---|---|
 | [`prompt-log-hook.py`](#prompt-log-hookpy) | Stop | agentStop (partial) | Append a one-line per-turn summary to the project's `PROMPT_LOG.md` |
 | [`git-branch-guard.sh`](#git-branch-guardsh) | PreToolUse | preToolUse (bash only) | Block `git commit` and `git push` when the current branch does not match an allowed pattern |
+| [`approval-guard-hook.py`](#approval-guard-hookpy) | PreToolUse | preToolUse | Deny tool calls that write a requirement's `approved:` stamp or run `approve-reqs` |
 | [`capture-skill-trigger-hook.py`](#capture-skill-trigger-hookpy) | Stop | postToolUse | Nudge the agent to consider running {{role:skill-capture}} once a session crosses a tool-call threshold |
 | [`token-usage-hook.py`](#token-usage-hookpy) | Stop | postToolUse (partial) | Record the session's per-tool token attribution into `~/.kitt/token-usage.json` (names, counts, token figures only) |
 
@@ -25,6 +26,7 @@ Each ships a parameterized standalone configure command that idempotently regist
 
 - `/kitt-configure-prompt-log` (markdown source: `commands/kitt-configure-prompt-log.md`, registration script: `scripts/configure_prompt_log.py`) → `.claude/settings.json` | `.github/hooks/kitt-prompt-log.json`
 - `/kitt-configure-git-guard` (markdown source: `commands/kitt-configure-git-guard.md`, registration script: `scripts/configure_git_guard.py`) → `.claude/settings.json` | `.github/hooks/kitt-git-branch-guard.json`
+- `/kitt-configure-approval-guard` (markdown source: `commands/kitt-configure-approval-guard.md`) → `.claude/settings.json` | `.github/hooks/kitt-approval-guard.json`
 - `/kitt-configure-capture-skill-hook` (markdown source: `commands/kitt-configure-capture-skill-hook.md`) → `.claude/settings.json` | `.github/hooks/kitt-capture-skill-trigger.json`
 - `/kitt-configure-token-usage-hook` (markdown source: `commands/kitt-configure-token-usage-hook.md`) → `.claude/settings.json` | `.github/hooks/kitt-token-usage.json`
 
@@ -32,7 +34,7 @@ Each ships a parameterized standalone configure command that idempotently regist
 
 **Using both CLIs in one project:** Copilot CLI also runs the hooks it finds in `.claude/settings.json`. A hook registered for both harnesses therefore runs twice on Copilot. The handlers recognize both payloads, but register each hook for one harness per project unless the duplicate run is acceptable.
 
-The capture-skill and token-usage commands shell out to the **one** generic registration script, `scripts/configure_hook.py`, which reads the declarative manifest described below. `configure_prompt_log.py` and `configure_git_guard.py` remain bespoke because they do more than register a hook (rewriting `permissions` entries, seeding `PROMPT_LOG.md`); their wiring is still declared in a `HOOK.yaml` so the entry shape has a single definition.
+The approval-guard, capture-skill and token-usage commands shell out to the **one** generic registration script, `scripts/configure_hook.py`, which reads the declarative manifest described below. `configure_prompt_log.py` and `configure_git_guard.py` remain bespoke because they do more than register a hook (rewriting `permissions` entries, seeding `PROMPT_LOG.md`); their wiring is still declared in a `HOOK.yaml` so the entry shape has a single definition.
 
 ## Declarative hook manifests (`*.HOOK.yaml`)
 
@@ -56,7 +58,7 @@ Registration is an **upsert by identity**: an existing entry is located by the h
 
 Use `python3 scripts/configure_hook.py --list` to see every declared hook and its targets.
 
-The crew pack's `kitt-run-crew` skill optionally invokes both during project setup. See the crew pack's `kitt-run-crew` skill, `<project_setup>` section, for how the crew integrates them.
+The crew pack's `kitt-run-crew` skill offers the prompt-log and git-guard hooks during project setup, and the approval guard on a project that pre-approves its requirements. See its `<project_setup>` section for how the crew integrates them.
 
 ### `prompt-log-hook.py`
 
@@ -191,6 +193,25 @@ The static permission entries `Bash(git commit *)` and `Bash(git push *)` are un
 #### Dependencies
 
 The script uses `jq` to parse the hook payload. Install with `brew install jq` on macOS or your distribution's package manager on Linux.
+
+### `approval-guard-hook.py`
+
+For projects whose `kitt.yml` sets `crew.gates.req_review: pre_approved`. The operator records a requirement's approval with `approve-reqs.sh`, which confirms each file on the terminal and writes `approved: sha256:<hex>` into its frontmatter. The terminal confirmation blocks a model's shell tool from running the script; this hook is the second layer, on the model's ordinary routes to writing a stamp. It denies:
+
+- a file-writing tool call (Claude Code `Edit`, `MultiEdit`, `Write`; Copilot CLI `edit`, `str_replace_editor`, `create`, `apply_patch`) that adds or changes an `approved` key line, quoted or unquoted and at any indentation, in a `.md` file. An edit compares the text it replaces with its replacement. A whole-file write compares the new content's frontmatter `approved` value with the file on disk: a missing file or a different value is denied, an unchanged or removed stamp passes;
+- a shell command that names `approve-reqs` or `approve_reqs` in any form (`approve-reqs.sh`, `kitt approve-reqs`, the same behind `script -q /dev/null`), or that contains both `approved` and `sha256:`.
+
+The deny reason tells the model that approvals are recorded by the operator in a terminal and to ask the operator to run the approve line. Every other call passes with no output, so the harness's own permission prompts are unaffected. On Copilot CLI the handler filters tool names itself, as `git-branch-guard.sh` does.
+
+Commands the operator types with `!` are never checked: they are not tool calls, and Claude Code fires `PreToolUse` only when Claude calls a tool. The operator's approve line therefore runs as typed.
+
+**A guardrail, not a seal.** A model that deliberately disguises the command (an encoded string, a script file it wrote earlier, an interpreter one-liner that builds the text) gets past it, and neither this hook nor the terminal confirmation makes a forged stamp impossible. They block the routes a model takes in ordinary work; the operator's own reading of what changed is what catches a deliberate workaround.
+
+**Fails open on its own errors.** An internal error, including a payload that does not parse, allows the call and writes a one-line `approval-guard: check skipped, call allowed (...)` warning to stderr. Copilot CLI denies a call when a `preToolUse` hook crashes, so an unhandled bug would otherwise block every shell command.
+
+#### Install
+
+**Recommended: slash command.** Run `/kitt-configure-approval-guard` (markdown source: `commands/kitt-configure-approval-guard.md`). The command shells out to `scripts/configure_hook.py --hook approval-guard --cli claude`, which registers the PreToolUse hook (matcher `Bash|Edit|Write|MultiEdit`) in `.claude/settings.json` and is idempotent on re-run. Restart Claude Code afterward for the hook to fire. On Copilot CLI the skill runs `configure_hook.py --hook approval-guard --harness copilot`, which registers `preToolUse` in `.github/hooks/kitt-approval-guard.json`.
 
 ### `capture-skill-trigger-hook.py`
 
