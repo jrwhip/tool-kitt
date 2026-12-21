@@ -188,8 +188,13 @@ under "Claude Code changes".
   `Bash`, `Edit` and `Write` in PascalCase payloads. **[doc]** [hooks-ref]
 - GitHub does not document the file tools' arguments, so the handler
   reads `path` or `file_path`, `old_str` or `old_string`, `new_str` or
-  `new_string`, and `file_text` or `content`. **[inferred]** An
-  `apply_patch` call is checked on the added lines of its patch text.
+  `new_string`, `file_text` or `content`, and `str_replace_editor`'s
+  `command` (`create`, `str_replace`, `insert` with `insert_line`).
+  **[inferred]** Each call is applied to the file on disk and the
+  frontmatter `approved` value compared before and after. An
+  `apply_patch` body in the `*** Begin Patch` format has its hunks
+  applied the same way; any other patch text is checked on its added
+  lines.
 - A deny is `{"permissionDecision":"deny","permissionDecisionReason":"..."}`
   on one line, with exit 0. An allowed call prints nothing.
 - Fails open by design: the handler catches its own errors, allows the

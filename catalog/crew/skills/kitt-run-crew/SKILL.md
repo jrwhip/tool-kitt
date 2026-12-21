@@ -79,7 +79,7 @@ Runs after REQ resolution pre-flight and before the CRAG pre-step, on every sequ
      `"$(ls -d ~/.claude/plugins/cache/*/kitt-core/*/scripts/approve-reqs.sh | sort -V | tail -1)" <absolute file>@<held hash>`
 {{/harness}}
 {{harness:copilot}}
-     `KITT_CORE="${COPILOT_HOME:-$HOME/.copilot}/installed-plugins/kitt-marketplace/kitt-core"; "$KITT_CORE/scripts/approve-reqs.sh" <absolute file>@<held hash>`. If that directory does not exist (a direct install), locate the script with `find "${COPILOT_HOME:-$HOME/.copilot}/installed-plugins" -path '*kitt-core/scripts/approve-reqs.sh'` and put that path in the line instead.
+     `KITT_CORE="${COPILOT_HOME:-$HOME/.copilot}/installed-plugins/kitt-marketplace/kitt-core"; "$KITT_CORE/scripts/approve-reqs.sh" <absolute file>@<held hash>`. If that directory does not exist (a direct install), find the plugin's scripts directory with `find "${COPILOT_HOME:-$HOME/.copilot}/installed-plugins" -type d -path '*kitt-core/scripts'` and build the line with `<that directory>/approve-reqs.sh` instead.
 {{/harness}}
    - **Edit** — the operator dictates the correction; the orchestrator rewrites the REQ at its source and re-shows it from step 1, so the new text gets a fresh hash, and asks again. No round limit.
    - **Rework** — the requirement is wrong in shape rather than in wording. Stop the run and hand the REQ back to the {{role:requirements-format}} skill, which owns the format and the criteria quality bar; re-enter this gate on its output.

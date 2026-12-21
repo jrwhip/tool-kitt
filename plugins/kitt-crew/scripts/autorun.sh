@@ -5,7 +5,8 @@
 # waits for the reset window, and resumes automatically. Stops and notifies
 # when the crew has recorded a stop (a BLOCKED audit, an escalation to a
 # person, or a finished backlog), when a session ends with the auditor's
-# BLOCKED verdict in its output, or when the CLI is asking for human input.
+# BLOCKED verdict in its output (unless the project's kitt.yml sets
+# orchestrator blocker triage), or when the CLI is asking for human input.
 # Otherwise exits with an informative code for supervised review.
 #
 # Primary use case: long-running migration crews (legacy-migration pack's
@@ -60,14 +61,14 @@
 #                       SESSION_OUTPUT to detect a BLOCKED audit verdict. On
 #                       match the script exits 3 instead of resuming, so the
 #                       loop never plows past a gate the auditor closed. The
-#                       check runs before rate-limit detection, so it errs
-#                       toward stopping: under orchestrator triage a BLOCKED
-#                       verdict the orchestrator routed back to the crew can
-#                       sit in the output of a session that then hit its
-#                       limit, and that session exits 3 early rather than
-#                       waiting and resuming. The default matches the crew
-#                       auditor's verdict line ("## PR Readiness Verdict:
-#                       BLOCKED") without matching UNBLOCKED.
+#                       check runs before rate-limit detection. It is skipped
+#                       when KITT_YML sets "blocker_triage: orchestrator":
+#                       there the orchestrator routes a BLOCKED verdict back
+#                       to the crew and keeps working, and the crew records
+#                       every stop that needs a person in CREW_STOP_FILE. The
+#                       default matches the crew auditor's verdict line
+#                       ("## PR Readiness Verdict: BLOCKED") without matching
+#                       UNBLOCKED.
 #                       Default: "PR Readiness Verdict: *BLOCKED"
 #
 # ------------------------------------------------------------------------------
@@ -94,6 +95,14 @@
 #                   orchestrator that records its stops elsewhere.
 #                   Default: $WORK_DIR/.kitt/crew-stop.json
 #
+#   KITT_YML        The project's kitt.yml, read once at start. A line
+#                   "blocker_triage: orchestrator" (any indentation, an
+#                   optional trailing comment) turns off the BLOCKED_PATTERN
+#                   check. Any other value, a missing file, or a
+#                   workspace-root kitt.yml (which carries no crew gates)
+#                   keeps the check.
+#                   Default: $WORK_DIR/kitt.yml
+#
 #   PROMPT_LOG      Optional prompt log file to append lifecycle entries to
 #                   (session resume, rate-limit, paused-for-input, crew stop,
 #                   etc).
@@ -117,8 +126,8 @@
 #   2   CLI explicitly asked for human input; autorun paused, review
 #       the session output and respond manually
 #   3   Audit gate BLOCKED; the stop record's state is "blocked", or session
-#       output matched BLOCKED_PATTERN, so autorun stopped instead of
-#       resuming past the auditor's verdict
+#       output matched BLOCKED_PATTERN outside orchestrator triage, so autorun
+#       stopped instead of resuming past the auditor's verdict
 #   4   Crew escalation; the stop record's state is "escalated", so the
 #       orchestrator stopped for a person. Read the reason in CREW_STOP_FILE
 #       or on the "## Crew Escalation:" line. A stop record whose state is
@@ -130,8 +139,9 @@
 # starting one: answer the crew in the session, which clears the record when
 # it resumes, then rerun autorun. After each session the checks run in this
 # order, and the first that applies decides the exit: Ctrl+C (0), the crew
-# stop record (3, 4, or 5), BLOCKED verdict in the output (3), rate limit
-# (wait and resume), needs input (2), otherwise unclear (1).
+# stop record (3, 4, or 5), BLOCKED verdict in the output (3, skipped under
+# orchestrator triage), rate limit (wait and resume), needs input (2),
+# otherwise unclear (1).
 #
 # ------------------------------------------------------------------------------
 # Usage
@@ -200,6 +210,16 @@ RESET_TIME_PATTERN="${RESET_TIME_PATTERN:-[0-9]+[ap]m}"
 NEEDS_INPUT_PATTERN="${NEEDS_INPUT_PATTERN:-(what would you like|do you want me to|should I |how would you like|want me to proceed|shall I |please (clarify|provide|confirm|let me know)|which option|waiting for your|need your input)}"
 BLOCKED_PATTERN="${BLOCKED_PATTERN:-PR Readiness Verdict: *BLOCKED}"
 CREW_STOP_FILE="${CREW_STOP_FILE:-$WORK_DIR/.kitt/crew-stop.json}"
+KITT_YML="${KITT_YML:-$WORK_DIR/kitt.yml}"
+
+# Under orchestrator blocker triage a BLOCKED verdict in the output is routed
+# back to the crew, not a stop; the crew records every stop that needs a
+# person, so the output check is off. Anything else keeps it on.
+if grep -qE '^[[:space:]]*blocker_triage:[[:space:]]*orchestrator([[:space:]]|#|$)' "$KITT_YML" 2>/dev/null; then
+    CHECK_BLOCKED_OUTPUT=0
+else
+    CHECK_BLOCKED_OUTPUT=1
+fi
 
 cd "$WORK_DIR" || { echo "Failed to cd to $WORK_DIR" >&2; exit 1; }
 
@@ -219,6 +239,12 @@ log "CLI Resume Cmd:    $CLI_RESUME_CMD"
 log "Resume Message:    \"$RESUME_MESSAGE\""
 log "Fallback Wait:     ${WAIT_TIME}s"
 log "Crew Stop File:    $CREW_STOP_FILE"
+log "kitt.yml:          $KITT_YML"
+if [ $CHECK_BLOCKED_OUTPUT -eq 1 ]; then
+    log "BLOCKED Output:    stops the loop"
+else
+    log "BLOCKED Output:    ignored (orchestrator blocker triage)"
+fi
 log "======================================"
 
 # Detect rate limit from the last session's output
@@ -411,9 +437,9 @@ while true; do
     exit_on_crew_stop
 
     # BLOCKED audit verdict means stop; never resume past a closed gate.
-    # Checked before the rate limit, so a routed verdict left in a
-    # rate-limited session's output stops the loop early, never late.
-    if check_blocked; then
+    # Checked before the rate limit, so a verdict in a rate-limited session's
+    # output stops the loop rather than waiting it out.
+    if [ $CHECK_BLOCKED_OUTPUT -eq 1 ] && check_blocked; then
         log "BLOCKED: session output matched BLOCKED_PATTERN (\"$BLOCKED_PATTERN\")."
         log "The audit gate is closed. Resolve the blockers, then resume manually."
         update_prompt_log "BLOCKED audit verdict detected, autorun stopped" $SESSION_COUNT

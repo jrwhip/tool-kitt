@@ -6,13 +6,22 @@ Pre-tool-use hook for Claude Code (``PreToolUse``) and GitHub Copilot CLI
 requirement approval, the ``approved: sha256:<hex>`` stamp that
 ``kitt approve-reqs`` records after the operator confirms on a terminal:
 
-* a file-writing tool call that adds or changes an ``approved`` key line
-  (quoted or unquoted, any indentation) in a ``.md`` file. Edit-style
-  calls compare the replaced text with the replacement; a whole-file
-  write compares the new content's frontmatter ``approved`` value with
-  the file on disk, so a write that keeps or removes the stamp passes;
-* a shell command that names ``approve-reqs`` / ``approve_reqs`` in any
-  form, or that contains both ``approved`` and ``sha256:``.
+* a file-writing tool call on a ``.md`` path that sets the frontmatter
+  ``approved`` value to anything other than what the file holds. The
+  handler reads the file (a missing file is empty), applies the call to
+  it, and compares the ``approved`` value before and after, so a call
+  that keeps or removes the stamp passes and one that changes only the
+  hash is denied. When the text after the call cannot be computed (the
+  replaced text is not in the file, the file cannot be read), the call
+  is denied if its text carries an ``approved`` key line or a hash;
+* a shell command that runs the approve command: a segment whose
+  command is ``approve-reqs.sh`` or ``kitt approve-reqs``, behind any
+  wrapper, ``-c`` string or command substitution, or an interpreter
+  one-liner whose code names ``approve_reqs``. Reading, searching or
+  naming the script passes;
+* a shell command that writes into a ``.md`` file (a redirect, ``tee``,
+  ``sed -i``, ``perl -pi``, an interpreter one-liner) and carries a
+  ``sha256:`` or 64-hex token.
 
 Every other call passes with no output. It is a guardrail, not a seal: a
 model that deliberately disguises the command (an encoded string, a
@@ -24,7 +33,9 @@ matcher, so the handler filters itself on ``bash``, ``powershell``,
 ``edit``, ``str_replace_editor``, ``create`` and ``apply_patch``. GitHub
 does not document the file tools' argument names, so both spellings are
 read (``file_path``/``path``, ``old_string``/``old_str``,
-``new_string``/``new_str``, ``content``/``file_text``).
+``new_string``/``new_str``, ``content``/``file_text``), and
+``str_replace_editor`` follows its ``command`` (``create``,
+``str_replace``, ``insert``).
 
 On an internal error the call is allowed and a one-line warning goes to
 stderr: a bug in the guard must never block every shell command.
@@ -36,6 +47,7 @@ from __future__ import annotations
 
 import json
 import re
+import shlex
 import sys
 from pathlib import Path
 from typing import Any
@@ -54,9 +66,20 @@ MULTI_EDIT_TOOLS = frozenset({"MultiEdit"})
 WRITE_TOOLS = frozenset({"Write", "create"})
 PATCH_TOOLS = frozenset({"apply_patch"})
 
-_APPROVE_COMMAND = re.compile(r"approve[-_]reqs", re.IGNORECASE)
-_APPROVED_LINE = re.compile(r"""^[ \t]*(["']?)approved\1[ \t]*:(.*)$""", re.MULTILINE)
+_APPROVED_LINE = re.compile(r"""^([ \t]*)(["']?)approved\2[ \t]*:(.*)$""")
+_APPROVED_ANYWHERE = re.compile(r"""^[ \t]*(["']?)approved\1[ \t]*:""", re.MULTILINE)
 _TRAILING_COMMENT = re.compile(r"[ \t]+#.*$")
+_STAMP_TOKEN = re.compile(r"sha256:|(?<![0-9a-fA-F])[0-9a-fA-F]{64}(?![0-9a-fA-F])")
+_APPROVE_NAME = re.compile(r"approve[-_]reqs", re.IGNORECASE)
+
+
+class _Unknown(Exception):
+    """The text after a file-writing call cannot be computed."""
+
+
+# ---------------------------------------------------------------------------
+# File tools
+# ---------------------------------------------------------------------------
 
 
 def _text(args: dict[str, Any], *keys: str) -> str:
@@ -67,29 +90,56 @@ def _text(args: dict[str, Any], *keys: str) -> str:
     return ""
 
 
+def _frontmatter_lines(text: str) -> list[str]:
+    """The frontmatter lines of a markdown file, or ``[]`` when it has none."""
+    lines = text.lstrip("\ufeff").splitlines()
+    if not lines or lines[0].strip() != "---":
+        return []
+    for i, line in enumerate(lines[1:], start=1):
+        if line.strip() == "---":
+            return lines[1:i]
+    return []
+
+
+def _indent(line: str) -> int:
+    return len(line) - len(line.lstrip(" \t"))
+
+
 def _approved_values(text: str) -> set[str]:
-    """Every ``approved`` key line's value in ``text``, comment and quotes dropped."""
+    """Every frontmatter ``approved`` value in ``text``.
+
+    A value is its key line's text plus the continuation lines under it
+    (more indented than the key, or a ``-`` entry under a key at the
+    margin), joined by single spaces, with comments and quotes dropped.
+    """
+    lines = _frontmatter_lines(text)
     values = set()
-    for match in _APPROVED_LINE.finditer(text):
-        value = _TRAILING_COMMENT.sub("", match.group(2)).strip().strip("'\"")
-        values.add(value)
+    for i, line in enumerate(lines):
+        match = _APPROVED_LINE.match(line)
+        if not match:
+            continue
+        indent = len(match.group(1))
+        parts = [_TRAILING_COMMENT.sub("", match.group(3)).strip()]
+        for following in lines[i + 1 :]:
+            if not following.strip():
+                continue
+            nested = _indent(following) > indent or (
+                indent == 0 and following.lstrip().startswith("-") and _indent(following) == 0
+            )
+            if not nested:
+                break
+            parts.append(_TRAILING_COMMENT.sub("", following).strip())
+        values.add(" ".join(p for p in parts if p).strip("'\" "))
     return values
 
 
-def _adds_approval(old: str, new: str) -> bool:
-    """True when ``new`` carries an ``approved`` value that ``old`` does not."""
-    return bool(_approved_values(new) - _approved_values(old))
+def _stamp_changed(before: str, after: str) -> bool:
+    """True when ``after`` sets a non-empty ``approved`` value that ``before`` lacks."""
+    return bool({v for v in _approved_values(after) if v} - _approved_values(before))
 
 
-def _frontmatter(text: str) -> str:
-    """The frontmatter block of a markdown file, or ``""`` when it has none."""
-    lines = text.lstrip("\ufeff").splitlines()
-    if not lines or lines[0].strip() != "---":
-        return ""
-    for i, line in enumerate(lines[1:], start=1):
-        if line.strip() == "---":
-            return "\n".join(lines[1:i])
-    return ""
+def _looks_like_stamp(*texts: str) -> bool:
+    return any(_APPROVED_ANYWHERE.search(t) or _STAMP_TOKEN.search(t) for t in texts)
 
 
 def _is_markdown(path: str) -> bool:
@@ -103,60 +153,383 @@ def _resolve(path: str, cwd: str) -> Path:
     return candidate
 
 
-def _write_adds_approval(path: Path, content: str) -> bool:
-    new = _approved_values(_frontmatter(content))
-    if not new:
-        return False
+def _read(path: Path) -> str:
+    """The file's text; ``""`` when it does not exist."""
     try:
-        existing = path.read_text(encoding="utf-8")
-    except (OSError, UnicodeDecodeError):
-        return True
-    return bool(new - _approved_values(_frontmatter(existing)))
+        return path.read_text(encoding="utf-8")
+    except FileNotFoundError:
+        return ""
+    except (OSError, UnicodeDecodeError) as e:
+        raise _Unknown from e
 
 
-def _patch_adds_approval(patch: str) -> bool:
-    """An ``apply_patch`` body that touches a ``.md`` file and adds an ``approved`` line."""
-    if ".md" not in patch.lower():
-        return False
-    added = "\n".join(line[1:] for line in patch.splitlines() if line.startswith("+"))
-    removed = "\n".join(line[1:] for line in patch.splitlines() if line.startswith("-"))
-    return _adds_approval(removed, added)
+def _replace(text: str, old: str, new: str, replace_all: bool = False) -> str:
+    if old == "":
+        if text:
+            raise _Unknown
+        return new
+    if old not in text:
+        raise _Unknown
+    return text.replace(old, new) if replace_all else text.replace(old, new, 1)
 
 
-def _shell_writes_approval(command: str) -> bool:
-    if _APPROVE_COMMAND.search(command):
-        return True
-    return "approved" in command and "sha256:" in command
+def _insert(text: str, line_number: Any, new: str) -> str:
+    lines = text.splitlines(keepends=True)
+    if not isinstance(line_number, int) or not 0 <= line_number <= len(lines):
+        raise _Unknown
+    if line_number and not lines[line_number - 1].endswith("\n"):
+        lines[line_number - 1] += "\n"
+    lines.insert(line_number, new if new.endswith("\n") else new + "\n")
+    return "".join(lines)
+
+
+def _edit_denied(path: Path, apply: Any, *call_text: str) -> bool:
+    """Compare the stamp before and after ``apply(before)``; fall back on the call's text."""
+    try:
+        before = _read(path)
+        return _stamp_changed(before, apply(before))
+    except _Unknown:
+        return _looks_like_stamp(*call_text)
+
+
+def _file_tool_denied(tool: str, args: dict[str, Any], path: Path) -> bool:
+    old = _text(args, "old_string", "old_str")
+    new = _text(args, "new_string", "new_str")
+    content = _text(args, "content", "file_text")
+    command = _text(args, "command")
+    if tool in WRITE_TOOLS or command == "create":
+        return _edit_denied(path, lambda _before: content, content)
+    if command == "insert":
+        line_number = args.get("insert_line")
+        return _edit_denied(path, lambda before: _insert(before, line_number, new), new)
+    if tool in MULTI_EDIT_TOOLS:
+        edits = args.get("edits")
+        if not isinstance(edits, list):
+            return False
+        edits = [e for e in edits if isinstance(e, dict)]
+
+        def apply_all(text: str) -> str:
+            for e in edits:
+                text = _replace(
+                    text,
+                    _text(e, "old_string", "old_str"),
+                    _text(e, "new_string", "new_str"),
+                    bool(e.get("replace_all")),
+                )
+            return text
+
+        call_text = [v for e in edits for v in e.values() if isinstance(v, str)]
+        return _edit_denied(path, apply_all, *call_text)
+    if command in ("", "str_replace"):
+        replace_all = bool(args.get("replace_all"))
+        return _edit_denied(path, lambda before: _replace(before, old, new, replace_all), old, new)
+    return False
+
+
+# apply_patch bodies in the ``*** Begin Patch`` format: per-file sections,
+# each update made of hunks whose `` ``/``-`` lines are the text replaced
+# and whose `` ``/``+`` lines are its replacement.
+_PATCH_FILE = re.compile(r"^\*\*\* (Add|Update|Delete) File: (.+)$")
+
+
+def _patch_sections(patch: str) -> list[tuple[str, str, list[str]]]:
+    sections: list[tuple[str, str, list[str]]] = []
+    for line in patch.splitlines():
+        match = _PATCH_FILE.match(line)
+        if match:
+            sections.append((match.group(1), match.group(2).strip(), []))
+        elif sections and not line.startswith("*** "):
+            sections[-1][2].append(line)
+    return sections
+
+
+def _apply_hunks(text: str, body: list[str]) -> str:
+    hunks: list[list[str]] = [[]]
+    for line in body:
+        if line.startswith("@@"):
+            hunks.append([])
+        else:
+            hunks[-1].append(line)
+    for hunk in hunks:
+        if not hunk:
+            continue
+        old = "".join(line[1:] + "\n" for line in hunk if line[:1] in (" ", "-", ""))
+        new = "".join(line[1:] + "\n" for line in hunk if line[:1] in (" ", "+", ""))
+        text = _replace(text, old, new)
+    return text
+
+
+def _patch_denied(patch: str, cwd: str) -> bool:
+    sections = _patch_sections(patch)
+    if not sections:
+        if ".md" not in patch.lower():
+            return False
+        added = [line[1:] for line in patch.splitlines() if line.startswith("+")]
+        return _looks_like_stamp("\n".join(added))
+    for action, name, body in sections:
+        if action == "Delete" or not _is_markdown(name):
+            continue
+        added = "\n".join(line[1:] for line in body if line.startswith("+"))
+        if action == "Add":
+            if _stamp_changed("", added + "\n"):
+                return True
+        elif _edit_denied(
+            _resolve(name, cwd), lambda before, body=body: _apply_hunks(before, body), added
+        ):
+            return True
+    return False
+
+
+# ---------------------------------------------------------------------------
+# Shell
+# ---------------------------------------------------------------------------
+
+_ASSIGNMENT = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*=")
+_PLACEHOLDER = re.compile(r"KITTSUBST(\d+)X")
+_INTERPRETER = re.compile(r"^(python[0-9.]*|node|perl|ruby)$")
+_REDIRECT = re.compile(r">\|?([^>]*)$")
+_RESERVED = frozenset({"!", "{", "}", "if", "then", "elif", "else", "do", "while", "until", "time"})
+_SHELLS = frozenset({"bash", "sh", "zsh"})
+_UV_VALUES = frozenset(
+    {"--project", "--directory", "--with", "--python", "-p", "--from", "--package"}
+)
+# Wrapper words, each with the options that take a value.
+_WRAPPERS: dict[str, frozenset[str]] = {
+    "script": frozenset({"-F", "-t", "-T", "-I", "-O", "-B", "-E", "-m"}),
+    "bash": frozenset({"-o", "-O", "+o", "+O"}),
+    "sh": frozenset({"-o", "+o"}),
+    "zsh": frozenset({"-o", "+o"}),
+    "exec": frozenset({"-a"}),
+    "env": frozenset({"-u", "-C", "--unset", "--chdir"}),
+    "sudo": frozenset({"-u", "-g", "-C", "-D", "-h", "-p", "-r", "-t", "-U"}),
+    "nohup": frozenset(),
+    "timeout": frozenset({"-s", "-k", "--signal", "--kill-after"}),
+    "xargs": frozenset({"-I", "-n", "-P", "-L", "-s", "-d", "-E", "-a"}),
+    "command": frozenset(),
+    "uv": _UV_VALUES,
+    "run": _UV_VALUES,
+}
+# Wrappers followed by one positional argument before the command:
+# ``script``'s output file and ``timeout``'s duration.
+_POSITIONAL = frozenset({"script", "timeout"})
+_MAX_DEPTH = 8
+
+
+def _matching_paren(text: str, start: int) -> int:
+    """Index of the ``)`` closing a ``(`` that ends just before ``start``."""
+    depth, i, quote = 1, start, ""
+    while i < len(text):
+        c = text[i]
+        if quote:
+            if c == quote:
+                quote = ""
+            elif c == "\\" and quote == '"':
+                i += 1
+        elif c == "\\":
+            i += 1
+        elif c in "'\"":
+            quote = c
+        elif c == "(":
+            depth += 1
+        elif c == ")":
+            depth -= 1
+            if depth == 0:
+                return i
+        i += 1
+    return len(text)
+
+
+def _split(command: str) -> tuple[list[str], list[str]]:
+    """The command's segments and the bodies of its substitutions.
+
+    Segments break on ``;``, ``&&``, ``||``, ``|``, ``&``, newlines and
+    parentheses outside quotes. Each ``$(...)``, ``<(...)``, ``>(...)``
+    or backtick substitution is cut out into its own body and leaves a
+    ``KITTSUBST<n>X`` placeholder in the segment.
+    """
+    segments: list[str] = []
+    bodies: list[str] = []
+    buf: list[str] = []
+    quote = ""
+    i, n = 0, len(command)
+
+    def substitute(body: str) -> None:
+        bodies.append(body)
+        buf.append(f"KITTSUBST{len(bodies) - 1}X")
+
+    while i < n:
+        c = command[i]
+        if quote == "'":
+            buf.append(c)
+            quote = "" if c == "'" else quote
+            i += 1
+        elif c == "\\":
+            buf.append(command[i : i + 2])
+            i += 2
+        elif command.startswith("$(", i) or (
+            not quote and c in "<>" and command[i + 1 : i + 2] == "("
+        ):
+            end = _matching_paren(command, i + 2)
+            substitute(command[i + 2 : end])
+            i = end + 1
+        elif c == "`":
+            end = command.find("`", i + 1)
+            end = n if end == -1 else end
+            substitute(command[i + 1 : end])
+            i = end + 1
+        elif quote == '"' or c in "'\"":
+            buf.append(c)
+            quote = "" if quote == c else (quote or c)
+            i += 1
+        elif c in ";\n()|" or (
+            c == "&" and command[i + 1 : i + 2] != ">" and (not buf or buf[-1][-1:] not in "<>")
+        ):
+            segments.append("".join(buf))
+            buf = []
+            i += 1
+            while i < n and command[i] in "&|;":
+                i += 1
+        else:
+            buf.append(c)
+            i += 1
+    segments.append("".join(buf))
+    return [s for s in segments if s.strip()], bodies
+
+
+def _basename(word: str) -> str:
+    return re.split(r"[/\\]", word)[-1]
+
+
+def _runs_c_string(name: str, option: str) -> bool:
+    """``-c`` (or a short-option cluster holding ``c``) on a shell or ``script``."""
+    if name == "script":
+        return option == "-c"
+    return name in _SHELLS and re.fullmatch(r"-[a-zA-Z]*c[a-zA-Z]*", option) is not None
+
+
+class _Scan:
+    """What a shell command does that the guard cares about."""
+
+    def __init__(self) -> None:
+        self.approves = False
+        self.writes_markdown = False
+
+
+def _command_words(words: list[str], scan: _Scan, depth: int) -> list[str]:
+    """The words from the segment's command on, past assignments and wrappers.
+
+    A ``-c`` string is scanned as a command of its own, and the segment
+    ends there.
+    """
+    i = 0
+    while i < len(words):
+        word = words[i]
+        name = _basename(word)
+        if _ASSIGNMENT.match(word) or word in _RESERVED:
+            i += 1
+            continue
+        if name not in _WRAPPERS:
+            return words[i:]
+        values = _WRAPPERS[name]
+        i += 1
+        while i < len(words) and (words[i].startswith(("-", "+")) or _ASSIGNMENT.match(words[i])):
+            option = words[i]
+            if _runs_c_string(name, option):
+                if i + 1 < len(words):
+                    _scan(words[i + 1], scan, depth + 1)
+                return []
+            if name == "command" and option in ("-v", "-V"):
+                return []
+            i += 2 if option in values else 1
+        if name in _POSITIONAL and i < len(words):
+            i += 1
+    return []
+
+
+def _option_value(words: list[str], options: tuple[str, ...]) -> str | None:
+    """The word after the first of ``options`` (or after a short cluster ending in one)."""
+    letters = "".join(o[1:] for o in options)
+    for i, word in enumerate(words[:-1]):
+        if word in options or re.fullmatch(rf"-[a-zA-Z]*[{letters}]", word):
+            return words[i + 1]
+    return None
+
+
+def _scan_segment(words: list[str], bodies: list[str], scan: _Scan, depth: int) -> None:
+    for i, word in enumerate(words):
+        target = _REDIRECT.search(word)
+        if target:
+            path = target.group(1) or (words[i + 1] if i + 1 < len(words) else "")
+            if _is_markdown(path):
+                scan.writes_markdown = True
+    words = _command_words(words, scan, depth)
+    if not words:
+        return
+    first, rest = words[0], words[1:]
+    name = _basename(first)
+    operands = [w for w in rest if not w.startswith("-")]
+    touches_markdown = any(_is_markdown(w) for w in rest)
+    substituted = [bodies[int(n)] for n in _PLACEHOLDER.findall(first)]
+    in_place = any(w == "--in-place" or re.fullmatch(r"-[a-zA-Z]*i\S*", w) for w in rest)
+    code = _option_value(rest, ("-c", "-e")) if _INTERPRETER.match(name) else None
+    module = _option_value(rest, ("-m",)) if name.startswith("python") else None
+    if (
+        name == "approve-reqs.sh"
+        or any("approve-reqs.sh" in body for body in substituted)
+        or (substituted and rest and _APPROVE_NAME.fullmatch(rest[0]))
+        or (name == "kitt" and operands and _APPROVE_NAME.fullmatch(operands[0]))
+        or (code is not None and _APPROVE_NAME.search(code))
+        or (
+            module
+            and (module == "kitt" or module.startswith("kitt."))
+            and any(_APPROVE_NAME.fullmatch(w) for w in rest)
+        )
+    ):
+        scan.approves = True
+    if (
+        (code is not None and ".md" in code.lower())
+        or (name == "tee" and touches_markdown)
+        or (name in ("sed", "gsed", "perl") and in_place and touches_markdown)
+    ):
+        scan.writes_markdown = True
+
+
+def _scan(command: str, scan: _Scan, depth: int = 0) -> None:
+    if depth > _MAX_DEPTH:
+        return
+    segments, bodies = _split(command)
+    try:
+        tokenized = [shlex.split(segment) for segment in segments]
+    except ValueError:
+        tokenized = [command.split()]
+    for words in tokenized:
+        _scan_segment(words, bodies, scan, depth)
+    for body in bodies:
+        _scan(body, scan, depth + 1)
+
+
+def _shell_denied(command: str) -> bool:
+    scan = _Scan()
+    _scan(command, scan)
+    return scan.approves or (scan.writes_markdown and bool(_STAMP_TOKEN.search(command)))
+
+
+# ---------------------------------------------------------------------------
 
 
 def should_deny(payload: HookPayload) -> bool:
     tool = payload.tool_name
     args = payload.tool_input
     if tool in SHELL_TOOLS:
-        return _shell_writes_approval(_text(args, "command"))
+        return _shell_denied(_text(args, "command"))
     if tool in PATCH_TOOLS:
-        return any(_patch_adds_approval(v) for v in args.values() if isinstance(v, str))
+        return any(_patch_denied(v, payload.cwd) for v in args.values() if isinstance(v, str))
+    if tool not in EDIT_TOOLS | MULTI_EDIT_TOOLS | WRITE_TOOLS:
+        return False
     path = _text(args, "file_path", "path")
     if not _is_markdown(path):
         return False
-    if tool in EDIT_TOOLS:
-        return _adds_approval(
-            _text(args, "old_string", "old_str"), _text(args, "new_string", "new_str")
-        )
-    if tool in MULTI_EDIT_TOOLS:
-        edits = args.get("edits")
-        return isinstance(edits, list) and any(
-            isinstance(edit, dict)
-            and _adds_approval(
-                _text(edit, "old_string", "old_str"), _text(edit, "new_string", "new_str")
-            )
-            for edit in edits
-        )
-    if tool in WRITE_TOOLS:
-        return _write_adds_approval(
-            _resolve(path, payload.cwd), _text(args, "content", "file_text")
-        )
-    return False
+    return _file_tool_denied(tool, args, _resolve(path, payload.cwd))
 
 
 def main() -> int:

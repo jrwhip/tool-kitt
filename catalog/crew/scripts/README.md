@@ -6,13 +6,13 @@ Orchestration scripts for the crew pack. These are not agents or skills; they ar
 
 | Script | Purpose | When to use |
 |---|---|---|
-| `autorun.sh` | Unattended-run loop for long AI CLI sessions. Detects rate-limit exits, waits for the reset window, and resumes automatically; stops on the crew's recorded stops (BLOCKED audit, escalation, backlog complete), BLOCKED verdicts in the session output, and questions. CLI-agnostic via environment-variable overrides. | Multi-hour crew runs that outlast a single rate-limit window; overnight runs. |
+| `autorun.sh` | Unattended-run loop for long AI CLI sessions. Detects rate-limit exits, waits for the reset window, and resumes automatically; stops on the crew's recorded stops (BLOCKED audit, escalation, backlog complete), BLOCKED verdicts in the session output (outside orchestrator blocker triage), and questions. CLI-agnostic via environment-variable overrides. | Multi-hour crew runs that outlast a single rate-limit window; overnight runs. |
 
 A migration-specific pack is not part of KITT; one that composes on top of this pack would carry its own script inventory.
 
 ## `autorun.sh`
 
-Unattended-run loop for long AI CLI sessions. Detects rate-limit exits, waits for the reset window, and resumes automatically. Stops and notifies when the crew has recorded a stop (a BLOCKED audit, an escalation to a person, or a finished backlog), when a session ends with the auditor's BLOCKED verdict in its output, or when the CLI is asking for human input. Otherwise exits with an informative code for supervised review.
+Unattended-run loop for long AI CLI sessions. Detects rate-limit exits, waits for the reset window, and resumes automatically. Stops and notifies when the crew has recorded a stop (a BLOCKED audit, an escalation to a person, or a finished backlog), when a session ends with the auditor's BLOCKED verdict in its output (unless the project's `kitt.yml` sets `blocker_triage: orchestrator`), or when the CLI is asking for human input. Otherwise exits with an informative code for supervised review.
 
 CLI-agnostic by design. Defaults target Claude Code (`claude --resume -y`, Claude Code's rate-limit and question phrasing), but every CLI-specific value is overridable via an environment variable. Point it at any CLI that supports resumable sessions and produces matchable rate-limit output.
 
@@ -48,7 +48,7 @@ CLI-agnostic by design. Defaults target Claude Code (`claude --resume -y`, Claud
 | `RATE_LIMIT_PATTERN` | `You've hit your limit\|resets [0-9]+[ap]m` | Extended regex applied to the last 100 lines of session output to detect rate-limit exits. |
 | `RESET_TIME_PATTERN` | `[0-9]+[ap]m` | Extended regex matching the reset-time token itself. Used to compute an accurate wait window. |
 | `NEEDS_INPUT_PATTERN` | see script | Extended regex matching phrases the CLI uses when it needs human direction. Rate-limit detection takes precedence. |
-| `BLOCKED_PATTERN` | `PR Readiness Verdict: *BLOCKED` | Extended regex applied to the last 100 lines of session output to detect a BLOCKED audit verdict. On match the script exits `3` instead of resuming, before rate-limit detection runs (see "Blocked-verdict detection" below). The default matches the crew auditor's verdict line without matching `UNBLOCKED`. |
+| `BLOCKED_PATTERN` | `PR Readiness Verdict: *BLOCKED` | Extended regex applied to the last 100 lines of session output to detect a BLOCKED audit verdict. On match the script exits `3` instead of resuming, before rate-limit detection runs. Skipped under orchestrator blocker triage (see "Blocked-verdict detection" below). The default matches the crew auditor's verdict line without matching `UNBLOCKED`. |
 
 ### Optional environment variables (paths)
 
@@ -58,6 +58,7 @@ CLI-agnostic by design. Defaults target Claude Code (`claude --resume -y`, Claud
 | `LOG_FILE` | `$SCRIPT_DIR/autorun_YYYYMMDD.log` | Combined stdout/stderr log for the autorun loop. |
 | `SESSION_OUTPUT` | `$SCRIPT_DIR/.last_session_output.txt` | Captures the output of the most recent session, used by the rate-limit, BLOCKED-verdict, and user-input checks. |
 | `CREW_STOP_FILE` | `$WORK_DIR/.kitt/crew-stop.json` | The crew's stop record (see "Crew stop record" below). The script never deletes it. Override it only for an orchestrator that records its stops elsewhere. |
+| `KITT_YML` | `$WORK_DIR/kitt.yml` | The project's `kitt.yml`, read once at start to decide whether the `BLOCKED_PATTERN` check runs (see "Blocked-verdict detection" below). |
 | `PROMPT_LOG` | empty (disabled) | Optional path to a prompt log file. When set, lifecycle events (session resumed, rate limit hit, paused for input, crew stop, BLOCKED verdict) get appended here. Works alongside `prompt-log-hook.py` in `_core/hooks/`. |
 
 ### Optional environment variables (timing)
@@ -73,7 +74,7 @@ CLI-agnostic by design. Defaults target Claude Code (`claude --resume -y`, Claud
 | `0` | Manual Ctrl+C during a session. Clean exit. |
 | `1` | Session ended for an unknown reason (task complete, error, or something the heuristics didn't classify). Review the output. |
 | `2` | CLI explicitly asked for human input. The script paused. Review the session output and respond manually. |
-| `3` | Audit gate BLOCKED. The stop record's state is `blocked`, or the session output matched `BLOCKED_PATTERN`, so the script stopped instead of resuming past the auditor's verdict. Resolve the blockers in the session, then rerun. |
+| `3` | Audit gate BLOCKED. The stop record's state is `blocked`, or the session output matched `BLOCKED_PATTERN` outside orchestrator blocker triage, so the script stopped instead of resuming past the auditor's verdict. Resolve the blockers in the session, then rerun. |
 | `4` | Crew escalation. The stop record's state is `escalated`, so the orchestrator stopped for a person. Read the reason in the stop record or on the `## Crew Escalation:` line, answer the crew in the session, then rerun. A stop record whose state is unreadable or unknown also exits `4`. |
 | `5` | Backlog complete. The stop record's state is `complete`; there is nothing left to resume into. |
 | `64` | Usage error. `WORK_DIR` was not set or does not point at a directory. |
@@ -142,9 +143,11 @@ When the crew orchestrator stops for a person or finishes a backlog, it calls th
 
 **User-input detection:** greps the last 50 lines of session output against `NEEDS_INPUT_PATTERN`. Defaults match common question phrases used by Claude Code. Rate-limit detection takes precedence; a rate-limit exit is never treated as a question.
 
-Checks run in this order after each session: Ctrl+C, the crew stop record, BLOCKED verdict, rate limit, user input; anything else is "reason unclear".
+Checks run in this order after each session: Ctrl+C, the crew stop record, BLOCKED verdict (skipped under orchestrator blocker triage), rate limit, user input; anything else is "reason unclear".
 
-**Blocked-verdict detection:** greps the last 100 lines of session output against `BLOCKED_PATTERN` (case-sensitive) when there is no crew stop record. On match the script exits `3` rather than piping `RESUME_MESSAGE` back in, so the loop never resumes past a gate the crew auditor closed. It runs before rate-limit detection, so it errs toward stopping: under `blocker_triage: orchestrator` the orchestrator routes a BLOCKED verdict back to the crew and keeps working, so the verdict can sit in the last 100 lines of a session that then hits its limit, and that session exits `3` early instead of waiting and resuming. A BLOCKED audit that stops the crew is always in the crew stop record, which is read first. This check takes precedence over user-input handling.
+**Blocked-verdict detection:** greps the last 100 lines of session output against `BLOCKED_PATTERN` (case-sensitive) when there is no crew stop record. On match the script exits `3` rather than piping `RESUME_MESSAGE` back in, so the loop never resumes past a gate the crew auditor closed. It runs before rate-limit detection, so a verdict in a rate-limited session's output stops the loop rather than waiting it out, and it takes precedence over user-input handling.
+
+The check is skipped when `KITT_YML` has a line matching `^[[:space:]]*blocker_triage:[[:space:]]*orchestrator([[:space:]]|#|$)`. Under orchestrator triage the orchestrator routes a BLOCKED verdict back to the crew and keeps working, and the crew records every stop that needs a person in the crew stop record, which is read first; a verdict in the output is routine there, so a rate-limited session with one waits and resumes. Any other value, a missing file, or a workspace-root `kitt.yml` (which carries no crew gates) keeps the check.
 
 Note: `RESET_TIME_PATTERN` must match a token that ends in `am`/`pm` (the parser extracts the hour and an `[ap]m` suffix to compute the wait window). A pattern like `[0-9]+:[0-9]+` matches, but the parse of its result fails; keep the `[ap]m` token in any override.
 

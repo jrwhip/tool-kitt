@@ -26,9 +26,11 @@ c. **autorun.sh stops on the crew's stop record.** A fake
    before autorun starts exits the same way without launching a session,
    and stays on disk; once ``clear_crew_stop`` has deleted it, the session
    runs. With no record the auditor's BLOCKED verdict in the output exits
-   3, even in a session that was then rate limited. Prose that mentions the
-   escalation line does not exit 4. A relative ``WORK_DIR`` finds the record
-   the session wrote. Run under every available shell the script claims.
+   3, even in a session that was then rate limited, unless the project's
+   ``kitt.yml`` sets ``blocker_triage: orchestrator``: then the rate-limited
+   session waits and resumes. Prose that mentions the escalation line does
+   not exit 4. A relative ``WORK_DIR`` finds the record the session wrote.
+   Run under every available shell the script claims.
 """
 
 from __future__ import annotations
@@ -111,6 +113,8 @@ def run_autorun(
     stale_record: str | None = None,
     relative_work_dir: bool = False,
     work_dir_exists: bool = False,
+    kitt_yml: str | None = None,
+    later_session: str | None = None,
 ) -> subprocess.CompletedProcess[str]:
     """Run autorun.sh against a fake CLI that prints ``session``.
 
@@ -122,7 +126,10 @@ def run_autorun(
     starts in ``tmp_path`` with ``WORK_DIR=work``. With ``work_dir_exists``
     the test has already made ``tmp_path / "work"``. ``osascript`` and
     ``sleep`` are stubbed on PATH, so a stop never raises a real macOS
-    notification and a rate-limit wait returns at once.
+    notification and a rate-limit wait returns at once. With
+    ``later_session`` the fake CLI prints that instead on every session
+    after the first. With ``kitt_yml`` that text is the project's
+    ``kitt.yml``.
     """
     work_dir = tmp_path / "work"
     work_dir.mkdir(exist_ok=work_dir_exists)
@@ -135,6 +142,10 @@ def run_autorun(
     session_file.write_bytes((session + "\n").encode("utf-8"))
     sessions = tmp_path / "sessions.txt"
     command = f"cat '{session_file}'"
+    if later_session is not None:
+        later_file = tmp_path / "later-session.txt"
+        later_file.write_bytes((later_session + "\n").encode("utf-8"))
+        command = f"if [ -e '{sessions}' ]; then cat '{later_file}'; else {command}; fi"
     if record is not None:
         record_file = tmp_path / "record.json"
         record_file.write_text(record, encoding="utf-8")
@@ -143,6 +154,8 @@ def run_autorun(
     if stale_record is not None:
         (work_dir / ".kitt").mkdir()
         (work_dir / ".kitt" / "crew-stop.json").write_text(stale_record, encoding="utf-8")
+    if kitt_yml is not None:
+        (work_dir / "kitt.yml").write_text(kitt_yml, encoding="utf-8")
 
     env = {
         "PATH": f"{fake_bin}{os.pathsep}{os.environ['PATH']}",
@@ -235,18 +248,46 @@ def test_autorun_does_not_stop_on_escalation_text_without_a_stop_record(tmp_path
     assert result.returncode == 1, result.stdout + result.stderr
 
 
+RATE_LIMITED_BLOCKED = f"working...\n{BLOCKED_LINE}\nrouting the blocker...\nYou've hit your limit"
+
+
+def gates_yml(triage: str) -> str:
+    return (
+        f"kind: project\ncrew:\n  gates:\n    blocker_triage: {triage}   # who assigns blockers\n"
+    )
+
+
 @pytest.mark.parametrize("shell", AUTORUN_SHELLS)
-def test_autorun_blocked_verdict_stops_a_rate_limited_session(tmp_path: Path, shell: str):
+@pytest.mark.parametrize("kitt_yml", [None, gates_yml("operator")], ids=["missing", "operator"])
+def test_autorun_blocked_verdict_stops_a_rate_limited_session(
+    tmp_path: Path, shell: str, kitt_yml: str | None
+):
     """A BLOCKED verdict in the tail exits 3 before the rate limit is read.
 
-    Under orchestrator triage the verdict may have been routed back to the
-    crew, so this stops early; the check errs toward stopping. Were it
-    missed, the rate-limit branch would wait and resume.
+    Were it missed, the rate-limit branch would wait and resume.
     """
-    session = f"working...\n{BLOCKED_LINE}\nrouting the blocker...\nYou've hit your limit"
-    result = run_autorun(tmp_path, shell, session)
+    result = run_autorun(tmp_path, shell, RATE_LIMITED_BLOCKED, kitt_yml=kitt_yml)
     assert result.returncode == 3, result.stdout + result.stderr
     assert (tmp_path / "sessions.txt").read_text(encoding="utf-8").count("session") == 1
+
+
+@pytest.mark.parametrize("shell", AUTORUN_SHELLS)
+def test_autorun_under_orchestrator_triage_waits_out_a_blocked_rate_limited_session(
+    tmp_path: Path, shell: str
+):
+    """The orchestrator routed the verdict back to the crew; the stop record decides.
+
+    The second session ends with no record and no match, so "reason unclear".
+    """
+    result = run_autorun(
+        tmp_path,
+        shell,
+        RATE_LIMITED_BLOCKED,
+        kitt_yml=gates_yml("orchestrator"),
+        later_session="working...",
+    )
+    assert result.returncode == 1, result.stdout + result.stderr
+    assert (tmp_path / "sessions.txt").read_text(encoding="utf-8").count("session") == 2
 
 
 @pytest.mark.parametrize("shell", AUTORUN_SHELLS)

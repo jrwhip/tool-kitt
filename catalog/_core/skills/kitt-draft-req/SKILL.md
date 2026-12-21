@@ -76,7 +76,7 @@ The stamp records the operator's approval, confirmed on their terminal. The term
 KITT_CORE="${COPILOT_HOME:-$HOME/.copilot}/installed-plugins/kitt-marketplace/kitt-core"; "$KITT_CORE/scripts/approve-reqs.sh" /path/to/requirements/REQ-AUTH-1.md@sha256:<hash> /path/to/requirements/REQ-AUTH-2.md@sha256:<hash>
 ```
 
-If that directory does not exist (a direct install), locate the script with `find "${COPILOT_HOME:-$HOME/.copilot}/installed-plugins" -path '*kitt-core/scripts/approve-reqs.sh'` and put that path in the line instead.
+If that directory does not exist (a direct install), find the plugin's scripts directory with `find "${COPILOT_HOME:-$HOME/.copilot}/installed-plugins" -type d -path '*kitt-core/scripts'` and build the line with `<that directory>/approve-reqs.sh` instead.
 {{/harness}}
 
 Typing the line with `!` in this session works only when the session's shell has the terminal; a terminal window always does. For each file the script prints the REQ and its current hash on the terminal and asks `Approve <id>? [y/N]` there, stamping only on `y`; a file that no longer hashes to the value in its argument changed since it was shown and is refused without asking. With no terminal to ask on, it refuses every file. After the operator runs it, call `check_req_approval` on each file again and report which are `approved`; one that is not was not stamped, so show it again and give a fresh line.

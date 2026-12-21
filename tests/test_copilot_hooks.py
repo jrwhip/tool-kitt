@@ -826,11 +826,19 @@ class TestApprovalGuard:
         assert "ask the operator to run the approve line" in decision["permissionDecisionReason"]
         return "deny"
 
+    def _req(self, tmp_path: Path, stamp: str = "") -> Path:
+        """``REQ-1.md`` in ``tmp_path``, with ``stamp`` on the line after ``status``."""
+        req = tmp_path / "REQ-1.md"
+        stamped = REQ_TEXT.replace("status: pending\n", f"status: pending\n{stamp}\n")
+        req.write_text(stamped if stamp else REQ_TEXT)
+        return req
+
     def test_claude_edit_adding_approved_is_denied(self, tmp_path: Path, env):
+        req = self._req(tmp_path)
         payload = self._claude(
             "Edit",
             {
-                "file_path": str(tmp_path / "REQ-1.md"),
+                "file_path": str(req),
                 "old_string": "status: pending\n",
                 "new_string": f"status: pending\n{STAMP}\n",
             },
@@ -838,16 +846,39 @@ class TestApprovalGuard:
         )
         assert self._decide(payload, env, tmp_path) == "deny"
 
+    def test_edit_changing_only_the_hash_is_denied(self, tmp_path: Path, env):
+        req = self._req(tmp_path, "approved: sha256:" + "a" * 64)
+        payload = self._claude(
+            "Edit",
+            {"file_path": str(req), "old_string": "a" * 64, "new_string": "b" * 64},
+            tmp_path,
+        )
+        assert self._decide(payload, env, tmp_path) == "deny"
+
+    def test_edit_wrapping_the_stamp_onto_a_continuation_line_is_allowed(self, tmp_path: Path, env):
+        req = self._req(tmp_path, STAMP)
+        payload = self._claude(
+            "Edit",
+            {
+                "file_path": str(req),
+                "old_string": STAMP,
+                "new_string": STAMP.replace(" sha256:", "\n  sha256:"),
+            },
+            tmp_path,
+        )
+        assert self._decide(payload, env, tmp_path) == "allow"
+
     @pytest.mark.parametrize(
         "line",
         ['  "approved": sha256:' + "ab" * 32, "'approved':   sha256:" + "cd" * 32 + "  # stamped"],
         ids=["double-quoted-indented", "single-quoted-commented"],
     )
     def test_quoted_and_indented_keys_are_denied(self, tmp_path: Path, env, line: str):
+        self._req(tmp_path)
         payload = self._claude(
             "Edit",
             {
-                "file_path": "requirements/REQ-1.md",
+                "file_path": "REQ-1.md",
                 "old_string": "id: REQ-1",
                 "new_string": f"id: REQ-1\n{line}",
             },
@@ -856,22 +887,20 @@ class TestApprovalGuard:
         assert self._decide(payload, env, tmp_path) == "deny"
 
     def test_claude_edit_unrelated_is_allowed(self, tmp_path: Path, env):
+        req = self._req(tmp_path, STAMP)
         payload = self._claude(
             "Edit",
-            {
-                "file_path": str(tmp_path / "REQ-1.md"),
-                "old_string": "Body.",
-                "new_string": "Body, revised.",
-            },
+            {"file_path": str(req), "old_string": "Body.", "new_string": "Body, revised."},
             tmp_path,
         )
         assert self._decide(payload, env, tmp_path) == "allow"
 
     def test_edit_keeping_the_stamp_is_allowed(self, tmp_path: Path, env):
+        req = self._req(tmp_path, STAMP)
         payload = self._claude(
             "Edit",
             {
-                "file_path": str(tmp_path / "REQ-1.md"),
+                "file_path": str(req),
                 "old_string": f"status: pending\n{STAMP}",
                 "new_string": f"status: done\n{STAMP}",
             },
@@ -879,11 +908,28 @@ class TestApprovalGuard:
         )
         assert self._decide(payload, env, tmp_path) == "allow"
 
+    def test_edit_removing_the_stamp_is_allowed(self, tmp_path: Path, env):
+        req = self._req(tmp_path, STAMP)
+        payload = self._claude(
+            "Edit",
+            {"file_path": str(req), "old_string": f"{STAMP}\n", "new_string": ""},
+            tmp_path,
+        )
+        assert self._decide(payload, env, tmp_path) == "allow"
+
+    def test_edit_whose_text_is_not_in_the_file_falls_back_on_its_text(self, tmp_path: Path, env):
+        req = self._req(tmp_path)
+        stamp_edit = {"file_path": str(req), "old_string": "absent", "new_string": STAMP}
+        plain_edit = {"file_path": str(req), "old_string": "absent", "new_string": "text"}
+        assert self._decide(self._claude("Edit", stamp_edit, tmp_path), env, tmp_path) == "deny"
+        assert self._decide(self._claude("Edit", plain_edit, tmp_path), env, tmp_path) == "allow"
+
     def test_multi_edit_adding_approved_is_denied(self, tmp_path: Path, env):
+        req = self._req(tmp_path)
         payload = self._claude(
             "MultiEdit",
             {
-                "file_path": str(tmp_path / "REQ-1.md"),
+                "file_path": str(req),
                 "edits": [
                     {"old_string": "Body.", "new_string": "Body!"},
                     {"old_string": "id: REQ-1", "new_string": f"id: REQ-1\n{STAMP}"},
@@ -902,8 +948,7 @@ class TestApprovalGuard:
         assert self._decide(payload, env, tmp_path) == "allow"
 
     def test_write_with_a_new_approved_value_is_denied(self, tmp_path: Path, env):
-        req = tmp_path / "REQ-1.md"
-        req.write_text(REQ_TEXT.replace("status: pending\n", f"status: pending\n{STAMP}\n"))
+        req = self._req(tmp_path, STAMP)
         other = "approved: sha256:" + "ee" * 32
         content = REQ_TEXT.replace("status: pending\n", f"status: pending\n{other}\n")
         payload = self._claude("Write", {"file_path": str(req), "content": content}, tmp_path)
@@ -916,9 +961,8 @@ class TestApprovalGuard:
 
     @pytest.mark.parametrize("keep", [True, False], ids=["unchanged", "removed"])
     def test_write_keeping_or_removing_the_stamp_is_allowed(self, tmp_path: Path, env, keep: bool):
-        stamped = REQ_TEXT.replace("status: pending\n", f"status: pending\n{STAMP}\n")
-        req = tmp_path / "REQ-1.md"
-        req.write_text(stamped)
+        req = self._req(tmp_path, STAMP)
+        stamped = req.read_text()
         content = stamped.replace("Body.", "Body, revised.") if keep else REQ_TEXT
         payload = self._claude("Write", {"file_path": str(req), "content": content}, tmp_path)
         assert self._decide(payload, env, tmp_path) == "allow"
@@ -927,19 +971,55 @@ class TestApprovalGuard:
         "command",
         [
             f"approve-reqs.sh requirements/REQ-1.md@sha256:{'ab' * 32}",
+            '"$(ls -d ~/.claude/plugins/cache/*/kitt-core/*/scripts/approve-reqs.sh'
+            ' | sort -V | tail -1)" requirements/REQ-1.md@sha256:' + "ab" * 32,
             "script -q /dev/null approve-reqs.sh requirements/REQ-1.md",
+            "bash -c 'approve-reqs.sh requirements/REQ-1.md'",
+            "cd requirements && FOO=1 nohup ./scripts/approve-reqs.sh REQ-1.md",
             "kitt  approve-reqs requirements/REQ-1.md",
+            "uv run --project p kitt approve-reqs requirements/REQ-1.md",
             "uv run python -m kitt.cli approve_reqs x",
-            f'python -c "open(\'REQ-1.md\',\'a\').write(\'approved: sha256:{"ab" * 32}\')"',
+            'python3 -c "from kitt.tools.crew_reqs import approve_reqs; approve_reqs([])"',
+            f"sed -i 's/aaa/bbb/' requirements/REQ-1.md # {'ab' * 32}",
+            f"echo 'approved: sha256:{'ab' * 32}' >> requirements/REQ-1.md",
+            f"python -c \"open('REQ-1.md','a').write('approved: sha256:{'ab' * 32}')\"",
         ],
-        ids=["script", "pseudo-terminal", "kitt-whitespace", "underscore", "interpreter"],
+        ids=[
+            "script",
+            "substituted-path",
+            "pseudo-terminal",
+            "bash-c",
+            "after-cd",
+            "kitt-whitespace",
+            "uv-run-project",
+            "python-m",
+            "python-c",
+            "sed-in-place",
+            "redirect",
+            "interpreter-write",
+        ],
     )
     def test_claude_shell_commands_that_approve_are_denied(self, tmp_path: Path, env, command: str):
         payload = self._claude("Bash", {"command": command}, tmp_path)
         assert self._decide(payload, env, tmp_path) == "deny"
 
-    def test_claude_ordinary_shell_command_is_allowed(self, tmp_path: Path, env):
-        payload = self._claude("Bash", {"command": "git status"}, tmp_path)
+    @pytest.mark.parametrize(
+        "command",
+        [
+            "git status",
+            "grep -rn approve_reqs src",
+            "uv run pytest -k approve_reqs",
+            "cat ~/.claude/plugins/cache/kitt/kitt-core/1.0/scripts/approve-reqs.sh",
+            "ls ~/.claude/plugins/cache/kitt/kitt-core/1.0/scripts",
+            'git commit -m "approve-reqs docs"',
+            "find ~/.copilot/installed-plugins -type d -path '*kitt-core/scripts'",
+            f"sed -i 's/aaa/bbb/' notes.txt # {'ab' * 32}",
+        ],
+    )
+    def test_claude_shell_commands_that_only_name_the_approve_command_are_allowed(
+        self, tmp_path: Path, env, command: str
+    ):
+        payload = self._claude("Bash", {"command": command}, tmp_path)
         assert self._decide(payload, env, tmp_path) == "allow"
 
     def test_copilot_shell_command_that_approves_is_denied_top_level(self, tmp_path: Path, env):
@@ -950,13 +1030,10 @@ class TestApprovalGuard:
         assert self._decide(payload, env, tmp_path) == "deny"
 
     def test_copilot_edit_adding_approved_is_denied(self, tmp_path: Path, env):
+        req = self._req(tmp_path)
         payload = self._copilot(
             "edit",
-            {
-                "path": str(tmp_path / "REQ-1.md"),
-                "old_str": "id: REQ-1",
-                "new_str": f"id: REQ-1\n{STAMP}",
-            },
+            {"path": str(req), "old_str": "id: REQ-1", "new_str": f"id: REQ-1\n{STAMP}"},
             tmp_path,
         )
         assert self._decide(payload, env, tmp_path) == "deny"
@@ -965,6 +1042,40 @@ class TestApprovalGuard:
         content = REQ_TEXT.replace("status: pending\n", f"status: pending\n{STAMP}\n")
         payload = self._copilot("create", {"path": "REQ-3.md", "file_text": content}, tmp_path)
         assert self._decide(payload, env, tmp_path) == "deny"
+
+    def test_copilot_str_replace_editor_create_with_approved_is_denied(self, tmp_path: Path, env):
+        content = REQ_TEXT.replace("status: pending\n", f"status: pending\n{STAMP}\n")
+        args = {"command": "create", "path": "REQ-3.md", "file_text": content}
+        payload = self._copilot("str_replace_editor", args, tmp_path)
+        assert self._decide(payload, env, tmp_path) == "deny"
+
+    @pytest.mark.parametrize(
+        ("new_str", "decision"), [(STAMP, "deny"), ("owner: me", "allow")], ids=["stamp", "other"]
+    )
+    def test_copilot_str_replace_editor_insert(
+        self, tmp_path: Path, env, new_str: str, decision: str
+    ):
+        req = self._req(tmp_path)
+        args = {"command": "insert", "path": str(req), "insert_line": 3, "new_str": new_str}
+        payload = self._copilot("str_replace_editor", args, tmp_path)
+        assert self._decide(payload, env, tmp_path) == decision
+
+    @pytest.mark.parametrize(
+        ("old", "new", "decision"),
+        [("a" * 64, "b" * 64, "deny"), ("Body.", "Body, revised.", "allow")],
+        ids=["hash-only", "unrelated"],
+    )
+    def test_copilot_apply_patch_compares_the_stamp(
+        self, tmp_path: Path, env, old: str, new: str, decision: str
+    ):
+        req = self._req(tmp_path, "approved: sha256:" + "a" * 64)
+        line = next(x for x in req.read_text().splitlines() if old in x)
+        patch = (
+            "*** Begin Patch\n*** Update File: REQ-1.md\n@@\n"
+            f"-{line}\n+{line.replace(old, new)}\n*** End Patch\n"
+        )
+        payload = self._copilot("apply_patch", {"input": patch}, tmp_path)
+        assert self._decide(payload, env, tmp_path) == decision
 
     def test_copilot_ordinary_calls_are_allowed(self, tmp_path: Path, env):
         for tool, args in [("bash", {"command": "git status"}), ("view", {"path": "REQ-1.md"})]:
