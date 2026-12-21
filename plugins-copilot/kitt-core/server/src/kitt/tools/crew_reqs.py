@@ -40,16 +40,19 @@ functions keep that check deterministic:
   :func:`clear_crew_stop` deletes it when the crew takes up work again,
   which is what lets ``autorun.sh`` run the next session.
 
-Both requirement writers rewrite the value of one frontmatter field and
-keep everything else as written: a comment on the field's own line,
-every other line, the delimiter lines, a leading byte order mark, and
-the file's own line endings byte for byte. They parse the text they
-built before writing it: the file is written only when the field reads
-back as the value just set and every other field and the body read back
-unchanged, and only when the file on disk is still the one they read. A
-layout the line edit cannot handle (flow-style frontmatter, a duplicated
-key), a file changed while being updated, and a write the filesystem
-refuses are reported and the file left as it was.
+Both requirement writers rewrite the value of one top-level frontmatter
+field and keep everything else as written: a comment after the field's
+value, every other line, the delimiter lines, a leading byte order mark,
+and the file's own line endings byte for byte. They find the field's
+lines from the parsed YAML, exactly as :func:`requirement_hash` finds
+the lines it leaves out, so what a writer replaces is what the hash
+ignores. They parse the text they built before writing it: the file is
+written only when the field reads back as the value just set and every
+other field and the body read back unchanged, and only when the file on
+disk is still the one they read. A field the writers cannot replace on
+its own lines (flow-style frontmatter, a duplicated key), a file changed
+while being updated, and a write the filesystem refuses are reported
+and the file left as it was.
 
 Only local requirement files carry frontmatter. With
 ``requirements.source: jira`` there is nothing to stamp; the REQ
@@ -100,18 +103,24 @@ def requirement_hash(frontmatter_text: str, body: str) -> str:
 
     Covers the whole file as written except its ``status`` and
     ``approved`` lines: the frontmatter text, comments, key order and
-    layout included, less every line of those two fields (the key line
-    and the continuation lines under it, found as :func:`_set_field`
-    finds them), plus the body. Line endings count as ``\\n``, and
+    layout included, less the lines of every top-level ``status`` and
+    ``approved`` entry as the YAML parser reads them (see
+    :func:`_fields`), plus the body. Line endings count as ``\\n``, and
     trailing spaces and tabs on a line and blank lines at either end of
     the body are ignored, so re-saving the file in another editor does
     not void an approval. Every other change does.
+
+    Raises ``yaml.YAMLError`` or ``ValueError`` when the frontmatter is
+    not a YAML mapping.
     """
     lines = frontmatter_text.splitlines(keepends=True)
-    for key in UNHASHED_FIELDS:
-        while (span := _field_span(lines, key)) is not None:
-            del lines[span[0] : span[1]]
-    frontmatter = _normalized("".join(lines))
+    cut = {
+        line
+        for field in _fields(frontmatter_text)
+        if field.key in UNHASHED_FIELDS
+        for line in range(field.start, field.end)
+    }
+    frontmatter = _normalized("".join(line for i, line in enumerate(lines) if i not in cut))
     body_text = _normalized(body).strip("\n")
     payload = f"{frontmatter}\n---\n{body_text}"
     return HASH_PREFIX + hashlib.sha256(payload.encode("utf-8")).hexdigest()
@@ -198,85 +207,82 @@ def _read_req(path: Path) -> _Req | _ReqError:
     return _parse_req(path, text)
 
 
-def _continues_value(line: str) -> bool:
-    """Whether a frontmatter line belongs to the value of the key above it.
+@dataclass(frozen=True)
+class _Field:
+    """A top-level frontmatter entry whose lines hold nothing else.
 
-    An indented line (a wrapped scalar, a block scalar, a nested mapping)
-    or a ``-`` list entry at the left margin does.
+    ``start`` is the key's line and ``end`` the line after the value's
+    last (both 0-based, ``[start, end)``), as the YAML parser places
+    them. ``value_end`` is the value's end as ``(line, column)``.
     """
-    return line[:1] in (" ", "\t") or line.startswith("- ") or line.rstrip() == "-"
+
+    key: str
+    start: int
+    end: int
+    value_end: tuple[int, int]
 
 
-def _key_line(key: str) -> re.Pattern[str]:
-    """The start of ``key``'s line, written plain (``key:``) or quoted (``"key":``, ``'key':``).
+def _fields(frontmatter_text: str) -> list[_Field]:
+    """The top-level entries of the frontmatter that sit on lines of their own.
 
-    The colon must end the line or be followed by whitespace, as a YAML
-    mapping key's is: ``status:note: x`` is not a ``status`` line.
+    Each entry runs from its key's line through the line its value ends
+    on; a value that ends at the start of a later line (a block scalar)
+    ends on the line before. A comment line under an entry belongs to
+    it only when it falls inside that range. An entry whose key is not a
+    scalar, or that shares a line with another entry (flow-style
+    frontmatter, ``{id: R, status: pending}``), is left out, so its
+    lines are hashed and never rewritten.
+
+    Raises ``yaml.YAMLError`` when the text does not parse and
+    ``ValueError`` when it is not a mapping.
     """
-    k = re.escape(key)
-    return re.compile(rf"""(?:{k}|"{k}"|'{k}')[ \t]*:(?=\s|$)""")
+    root = yaml.compose(frontmatter_text, Loader=yaml.SafeLoader)
+    if not isinstance(root, yaml.MappingNode):
+        raise ValueError("frontmatter is not a mapping")
+    spans: list[tuple[Any, int, int, tuple[int, int]]] = []
+    for key, value in root.value:
+        start = key.start_mark.line
+        end_line, end_column = value.end_mark.line, value.end_mark.column
+        end = end_line if end_column == 0 and end_line > start else end_line + 1
+        spans.append((key, start, end, (end_line, end_column)))
+    return [
+        _Field(key.value, start, end, value_end)
+        for i, (key, start, end, value_end) in enumerate(spans)
+        if isinstance(key, yaml.ScalarNode)
+        and not any(s < end and start < e for j, (_, s, e, _) in enumerate(spans) if j != i)
+    ]
 
 
-def _field_span(lines: list[str], key: str) -> tuple[int, int] | None:
-    """The ``[start, end)`` line range of the first top-level ``key`` field, or None.
-
-    The range is the key line and every continuation line under it.
-    Blank lines inside the value belong to it; blank lines after it do
-    not.
-    """
-    key_line = _key_line(key)
-    for start, line in enumerate(lines):
-        if not key_line.match(line):
-            continue
-        end = start + 1
-        scan = end
-        while scan < len(lines):
-            if not lines[scan].strip():
-                scan += 1
-            elif _continues_value(lines[scan]):
-                scan += 1
-                end = scan
-            else:
-                break
-        return start, end
-    return None
-
-
-# A comment after the value on a key line: whitespace, then ``#`` to the
-# end of the line.
+# A comment after a value: whitespace, then ``#`` to the end of the line.
 _TRAILING_COMMENT = re.compile(r"[ \t]+#[^\r\n]*")
-
-
-def _line_comment(key_line: str, key: str) -> str:
-    """The ``  # comment`` ending ``key_line``, as written, or ``""``.
-
-    Only a comment after a value without quotes counts: in a quoted
-    value a ``#`` may be part of the text.
-    """
-    value = _key_line(key).sub("", key_line, count=1)
-    match = _TRAILING_COMMENT.search(value)
-    if not match or "'" in value[: match.start()] or '"' in value[: match.start()]:
-        return ""
-    return match.group(0)
 
 
 def _set_field(frontmatter_text: str, key: str, value: str, newline: str) -> tuple[str, bool]:
     """Set one top-level frontmatter field, keeping every other line as written.
 
-    The field's lines (see :func:`_field_span`) become the single
-    ``key: value`` line, keeping a comment that ended the key line
-    (``status: done  # pending | done``). With no key line the field is
-    appended. Returns the new text and whether a key line was replaced.
+    The field's lines (see :func:`_fields`) become the single
+    ``key: value`` line, keeping a comment that followed the old value
+    on its last line (``status: done  # pending | done``). A field the
+    frontmatter does not hold is appended. Returns the new text and
+    whether the field's lines were replaced; a key that appears more
+    than once is not replaced, and the text comes back unchanged.
     """
-    lines = frontmatter_text.splitlines(keepends=True)
-    span = _field_span(lines, key)
-    if span is None:
+    matches = [f for f in _fields(frontmatter_text) if f.key == key]
+    if not matches:
         if frontmatter_text and not frontmatter_text.endswith("\n"):
             frontmatter_text += newline
         return frontmatter_text + f"{key}: {value}{newline}", False
-    start, end = span
-    replacement = f"{key}: {value}{_line_comment(lines[start], key)}{newline}"
-    return "".join(lines[:start]) + replacement + "".join(lines[end:]), True
+    if len(matches) > 1:
+        return frontmatter_text, False
+    field = matches[0]
+    lines = frontmatter_text.splitlines(keepends=True)
+    end_line, end_column = field.value_end
+    comment = ""
+    if end_line < field.end:
+        match = _TRAILING_COMMENT.match(lines[end_line], end_column)
+        comment = match.group(0) if match else ""
+    replacement = f"{key}: {value}{comment}{newline}"
+    return "".join(lines[: field.start]) + replacement + "".join(lines[field.end :]), True
 
 
 def _write_field(path: Path, req: _Req, key: str, value: str) -> str | None:
@@ -287,10 +293,11 @@ def _write_field(path: Path, req: _Req, key: str, value: str) -> str | None:
     disk; those bytes are decoded and parsed again before the write.
     They land only when the field reads back as ``value`` and every
     other field and the body read back as they were. A field the
-    frontmatter already has must be rewritten in place: when no line
-    for it was found (a layout the line edit does not recognize), an
-    appended line would sit beside the original as a duplicate key, so
-    the rewrite is refused. Just before writing, the file is read again,
+    frontmatter already has must be rewritten in place: when its lines
+    were not replaced (a duplicated key, a key sharing a line with
+    another, a value the frontmatter holds only through a ``<<`` merge),
+    an appended line would sit beside the original, so the rewrite is
+    refused. Just before writing, the file is read again,
     and a file that no longer holds the bytes ``req`` was read from is
     refused rather than overwritten. A refused rewrite or a failed write
     leaves the file untouched and returns the error.
@@ -500,10 +507,10 @@ def _requirements_dir(
 
 
 def _is_ignored(path: Path) -> bool:
-    """Whether a file in the requirements directory is not a requirement.
+    """Whether a ``.md`` file in the requirements directory is not a requirement.
 
     ``README.md`` (any case) and any file whose name starts with ``_``
-    (a template, a note) are not requirements. Every other ``*.md`` is.
+    (a template, a note) are not requirements. Every other one is.
     """
     return path.name.lower() == "readme.md" or path.name.startswith("_")
 
@@ -532,17 +539,18 @@ def _invalid_reason(path: Path, frontmatter: dict[str, Any]) -> str | None:
 def next_ready_req(kitt_yml_path: str) -> str:
     """Pick the next requirement a backlog crew run should take.
 
-    Every ``*.md`` directly under the project's
-    ``requirements.local.path`` (default ``requirements``) is a
-    requirement, except ``README.md`` (any case) and files whose name
+    Every file directly under the project's ``requirements.local.path``
+    (default ``requirements``) whose extension is ``.md`` in any case is
+    a requirement, except ``README.md`` (any case) and files whose name
     starts with ``_`` (templates, notes), which are listed in
-    ``ignored``. A requirement file must be UTF-8, open and close its
-    frontmatter with ``---`` lines, have frontmatter that parses to a
-    mapping, carry an ``id`` that is a non-empty string equal to the
-    filename stem (the crew resolves a requirement as ``<id>.md``), and
-    a ``status`` of exactly ``pending``, ``in_progress``, ``done``, or
-    ``cancelled``. A file that fails any of these goes to ``invalid``
-    under its filename stem with the reason, and is never ``next``.
+    ``ignored``. A requirement file must end in a lowercase ``.md``, be
+    UTF-8, open and close its frontmatter with ``---`` lines, have
+    frontmatter that parses to a mapping, carry an ``id`` that is a
+    non-empty string equal to the filename stem (the crew resolves a
+    requirement as ``<id>.md``), and a ``status`` of exactly
+    ``pending``, ``in_progress``, ``done``, or ``cancelled``. A file that
+    fails any of these goes to ``invalid`` under its filename stem with
+    the reason, and is never ``next``.
 
     A requirement is ready when its ``status`` is ``pending``, every id
     in its ``depends_on`` is ``done``, and, when
@@ -647,9 +655,13 @@ def next_ready_req(kitt_yml_path: str) -> str:
 
     entries: list[dict[str, Any]] = []
     invalid: list[dict[str, str]] = result["invalid"]
-    for path in sorted(req_dir.glob("*.md")):
+    for path in sorted(p for p in req_dir.iterdir() if p.suffix.lower() == ".md"):
         if _is_ignored(path):
             result["ignored"].append(str(path))
+            continue
+        if path.suffix != ".md":
+            reason = f"named {path.name}; a requirement file is named <id>.md, with a lowercase .md"
+            invalid.append({"id": path.stem, "path": str(path), "reason": reason})
             continue
         req = _read_req(path)
         if isinstance(req, _ReqError):

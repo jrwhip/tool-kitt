@@ -127,7 +127,7 @@ Pack-agnostic. Tells the orchestrator where the active REQ body comes from at cr
 | Field | Required | Type | Notes |
 |---|---|---|---|
 | `source` | optional | string | `local` or `jira`. Defaults to `local` when the whole `requirements` section, or this field, is absent. |
-| `local.path` | optional | string | Directory of REQ files, relative to this `kitt.yml`. Every `*.md` directly in it is a REQ named `<id>.md`, except `README.md` (any case) and files whose name starts with `_` (templates, notes), which a backlog run ignores. A backlog run reports any other file that does not validate as a REQ as invalid and never runs it. Defaults to `requirements` when `source: local` and the field is omitted or empty; a non-string value is an error. Read only when `source: local`. |
+| `local.path` | optional | string | Directory of REQ files, relative to this `kitt.yml`. Every `.md` file (any case) directly in it is a REQ named `<id>.md` with a lowercase `.md`, except `README.md` (any case) and files whose name starts with `_` (templates, notes), which a backlog run ignores. A backlog run reports any other file that does not validate as a REQ as invalid and never runs it. Defaults to `requirements` when `source: local` and the field is omitted or empty; a non-string value is an error. Read only when `source: local`. |
 | `jira.project_key` | optional | string | Optional sanity check against the configured Jira project. Read only when `source: jira`. |
 | `jira.cloud_id` | not read | string | If present under `jira`, it is silently ignored. The Atlassian site is resolved at runtime via the Atlassian MCP's `getAccessibleAtlassianResources` call, not stored here; it is machine-level state, not project-level. **(not read by current tooling)** |
 

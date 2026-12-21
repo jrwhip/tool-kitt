@@ -195,6 +195,11 @@ under "Claude Code changes".
   `apply_patch` body in the `*** Begin Patch` format has its hunks
   applied the same way; any other patch text is checked on its added
   lines.
+- A `powershell` command (its `command` argument) is read with
+  PowerShell's quoting and checked like a `bash` one, plus the cmdlets
+  that write a file (`Set-Content`, `Add-Content`, `Out-File`,
+  `New-Item -Value`, `Copy-Item`, `Move-Item`) and the call operator
+  `&`. **[inferred]**
 - A deny is `{"permissionDecision":"deny","permissionDecisionReason":"..."}`
   on one line, with exit 0. An allowed call prints nothing.
 - Fails open by design: the handler catches its own errors, allows the

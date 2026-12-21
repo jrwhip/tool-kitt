@@ -16,14 +16,23 @@ requirement approval, the ``approved: sha256:<hex>`` stamp that
   is denied if its text carries an ``approved`` key line or a hash;
 * a shell command that runs the approve command: a segment whose
   command is ``approve-reqs.sh`` or ``kitt approve-reqs`` (past kitt's
-  top-level options; ``--help`` and ``--dry-run`` pass), behind any
-  wrapper, ``-c`` string, command substitution or heredoc fed to a
-  shell, or interpreter code (a ``-c``/``-e`` string, or a heredoc the
-  interpreter reads on stdin) that names ``approve_reqs``. Reading,
-  searching, syntax-checking (``bash -n``) or naming the script passes;
-* a shell command that writes into a ``.md`` file (a redirect, ``tee``,
-  ``sed -i``, ``perl -pi``, interpreter code that names a ``.md`` file)
-  and carries a ``sha256:`` or 64-hex token.
+  top-level options; ``--help`` and ``--dry-run`` before any bare
+  ``--`` pass), behind any wrapper, ``-c`` or ``--command`` string,
+  command substitution or heredoc fed to a shell, or interpreter code
+  (a ``-c``/``-e`` string, or a heredoc the interpreter reads on stdin)
+  that names ``approve_reqs``. Reading, searching, syntax-checking
+  (``bash -n``) or naming the script passes;
+* a shell command that writes into a ``.md`` file (a redirect, also
+  onto a ``.md.`` temp name, ``tee``, ``sed -i``, ``perl -pi``, ``mv``,
+  ``cp``, ``install``, ``ln -f`` or ``rsync`` onto a ``.md`` path,
+  ``dd of=``, interpreter code that names a ``.md`` file) and carries a
+  ``sha256:`` or 64-hex token anywhere in the command.
+
+Copilot CLI's ``powershell`` commands get the same checks, read with
+PowerShell's quoting, the call operator ``&`` and dot-sourcing, plus the
+writing cmdlets: ``Set-Content``, ``Add-Content``, ``Out-File`` (and the
+aliases ``sc``, ``ac``), ``New-Item -Value``, and ``Copy-Item`` or
+``Move-Item`` onto a ``.md`` path.
 
 Every other call passes with no output. It is a guardrail, not a seal: a
 model that deliberately disguises the command (an encoded string, a
@@ -62,7 +71,8 @@ DENY_REASON = (
     "Do not write or stamp an approval; ask the operator to run the approve line."
 )
 
-SHELL_TOOLS = frozenset({"Bash", "bash", "powershell"})
+SHELL_TOOLS = frozenset({"Bash", "bash"})
+POWERSHELL_TOOLS = frozenset({"powershell"})
 EDIT_TOOLS = frozenset({"Edit", "edit", "str_replace_editor"})
 MULTI_EDIT_TOOLS = frozenset({"MultiEdit"})
 WRITE_TOOLS = frozenset({"Write", "create"})
@@ -295,7 +305,7 @@ _REDIRECT = re.compile(r">\|?([^>]*)$")
 # ``<<WORD``, ``<<-WORD``, ``<<'WORD'``, ``<<"WORD"``: the heredoc operator
 # and its delimiter word, quotes and backslashes included.
 _HEREDOC = re.compile(r"""<<(-?)[ \t]*((?:'[^'\n]*'|"[^"\n]*"|\\.|[^\s;&|()<>'"\\])+)""")
-_RESERVED = frozenset({"!", "{", "}", "if", "then", "elif", "else", "do", "while", "until", "time"})
+_RESERVED = frozenset({"!", "{", "}", "if", "then", "elif", "else", "do", "while", "until"})
 _SHELLS = frozenset({"bash", "sh", "zsh"})
 _UV_VALUES = frozenset(
     {"--project", "--directory", "--with", "--python", "-p", "--from", "--package"}
@@ -303,13 +313,20 @@ _UV_VALUES = frozenset(
 # Wrapper words, each with the options that take a value.
 _WRAPPERS: dict[str, frozenset[str]] = {
     "script": frozenset({"-F", "-t", "-T", "-I", "-O", "-B", "-E", "-m"}),
+    "source": frozenset(),
+    ".": frozenset(),
     "bash": frozenset({"-o", "-O", "+o", "+O"}),
     "sh": frozenset({"-o", "+o"}),
     "zsh": frozenset({"-o", "+o"}),
     "exec": frozenset({"-a"}),
     "env": frozenset({"-u", "-C", "--unset", "--chdir"}),
     "sudo": frozenset({"-u", "-g", "-C", "-D", "-h", "-p", "-r", "-t", "-U"}),
+    "doas": frozenset({"-u", "-C", "-a"}),
     "nohup": frozenset(),
+    "nice": frozenset({"-n", "--adjustment"}),
+    "stdbuf": frozenset({"-i", "-o", "-e", "--input", "--output", "--error"}),
+    "caffeinate": frozenset({"-t", "-w"}),
+    "time": frozenset({"-f", "-o", "--format", "--output"}),
     "timeout": frozenset({"-s", "-k", "--signal", "--kill-after"}),
     "xargs": frozenset({"-I", "-n", "-P", "-L", "-s", "-d", "-E", "-a"}),
     "command": frozenset(),
@@ -443,9 +460,32 @@ def _basename(word: str) -> str:
     return re.split(r"[/\\]", word)[-1]
 
 
+def _short_flag(option: str, letter: str) -> bool:
+    """``-<letter>``, or a short-option cluster holding it."""
+    return re.fullmatch(rf"-[a-zA-Z]*{letter}[a-zA-Z]*", option) is not None
+
+
 def _shell_flag(name: str, option: str, letter: str) -> bool:
     """``-<letter>`` (or a short-option cluster holding it) on a shell."""
-    return name in _SHELLS and re.fullmatch(rf"-[a-zA-Z]*{letter}[a-zA-Z]*", option) is not None
+    return name in _SHELLS and _short_flag(option, letter)
+
+
+def _command_string(name: str, words: list[str], i: int) -> str | None:
+    """The command string ``words[i]`` hands a shell or ``script`` to run, or None.
+
+    A shell's ``-c`` and ``script``'s ``-c`` (alone or in a short-option
+    cluster such as ``-qc``) take the next word; ``script``'s
+    ``--command`` takes the next word or its ``=`` value.
+    """
+    option = words[i]
+    following = words[i + 1] if i + 1 < len(words) else ""
+    if _shell_flag(name, option, "c") or (name == "script" and _short_flag(option, "c")):
+        return following
+    if name == "script" and option == "--command":
+        return following
+    if name == "script" and option.startswith("--command="):
+        return option.partition("=")[2]
+    return None
 
 
 class _Scan:
@@ -459,10 +499,11 @@ class _Scan:
 def _command_words(words: list[str], scan: _Scan, depth: int) -> list[str]:
     """The words from the segment's command on, past assignments and wrappers.
 
-    A ``-c`` string is scanned as a command of its own, and the segment
-    ends there; under ``bash -n`` it ends with nothing run. A shell left
-    with no script to run (none named, or ``-s``) reads its script from
-    stdin and is itself the command.
+    A ``-c`` or ``--command`` string (see :func:`_command_string`) is
+    scanned as a command of its own, and the segment ends there; under
+    ``bash -n`` it ends with nothing run. A shell left with no script to
+    run (none named, or ``-s``) reads its script from stdin and is
+    itself the command.
     """
     i = 0
     while i < len(words):
@@ -477,9 +518,9 @@ def _command_words(words: list[str], scan: _Scan, depth: int) -> list[str]:
         i += 1
         while i < len(words) and (words[i].startswith(("-", "+")) or _ASSIGNMENT.match(words[i])):
             option = words[i]
-            if (name == "script" and option == "-c") or _shell_flag(name, option, "c"):
-                if i + 1 < len(words):
-                    _scan(words[i + 1], scan, depth + 1)
+            command = _command_string(name, words, i)
+            if command is not None:
+                _scan(command, scan, depth + 1)
                 return []
             if (name == "command" and option in ("-v", "-V")) or _shell_flag(name, option, "n"):
                 return []
@@ -508,17 +549,19 @@ def _kitt_stamps(args: list[str]) -> bool:
 
     kitt's top-level options come before the subcommand: ``-w``/
     ``--workspace`` and ``--catalog`` with their values, flags, and any
-    ``--option=value``. After the subcommand, ``--help`` and
-    ``--dry-run`` stamp nothing.
+    ``--option=value``. After the subcommand, ``-h``, ``--help`` and
+    ``--dry-run`` stamp nothing when they come before a bare ``--``;
+    after it they are file names.
     """
     i = 0
     while i < len(args) and args[i].startswith("-"):
         i += 2 if args[i] in _KITT_VALUES else 1
-    return (
-        i < len(args)
-        and _APPROVE_NAME.fullmatch(args[i]) is not None
-        and not _KITT_NO_STAMP & set(args[i + 1 :])
-    )
+    if i == len(args) or _APPROVE_NAME.fullmatch(args[i]) is None:
+        return False
+    options = args[i + 1 :]
+    if "--" in options:
+        options = options[: options.index("--")]
+    return not _KITT_NO_STAMP & set(options)
 
 
 def _scan_code(code: str, scan: _Scan) -> None:
@@ -529,6 +572,27 @@ def _scan_code(code: str, scan: _Scan) -> None:
         scan.writes_markdown = True
 
 
+def _redirect_target(path: str) -> bool:
+    """Whether a redirect onto ``path`` writes markdown: a ``.md`` file or a ``.md.`` temp name."""
+    return _is_markdown(path) or ".md." in path.lower()
+
+
+def _copies_onto_markdown(name: str, rest: list[str]) -> bool:
+    """Whether ``mv``, ``cp``, ``install``, ``ln -f``, ``rsync`` or ``dd`` writes a ``.md`` file.
+
+    The destination is the last argument that is not an option, or
+    ``dd``'s ``of=``.
+    """
+    if name == "dd":
+        return any(w.startswith("of=") and _is_markdown(w[3:]) for w in rest)
+    if name == "ln" and not any(w == "--force" or _short_flag(w, "f") for w in rest):
+        return False
+    if name not in ("mv", "cp", "install", "ln", "rsync"):
+        return False
+    operands = [w for w in rest if not w.startswith("-")]
+    return bool(operands) and _is_markdown(operands[-1])
+
+
 def _scan_segment(
     words: list[str], heredocs: list[str], bodies: list[str], scan: _Scan, depth: int
 ) -> None:
@@ -536,7 +600,7 @@ def _scan_segment(
         target = _REDIRECT.search(word)
         if target:
             path = target.group(1) or (words[i + 1] if i + 1 < len(words) else "")
-            if _is_markdown(path):
+            if _redirect_target(path):
                 scan.writes_markdown = True
     words = _command_words(words, scan, depth)
     if not words:
@@ -574,8 +638,10 @@ def _scan_segment(
             _scan(heredoc, scan, depth + 1)
         elif interpreter and code_at is None and module_at is None and script == "-":
             _scan_code(heredoc, scan)
-    if (name == "tee" and touches_markdown) or (
-        name in ("sed", "gsed", "perl") and in_place and touches_markdown
+    if (
+        (name == "tee" and touches_markdown)
+        or (name in ("sed", "gsed", "perl") and in_place and touches_markdown)
+        or _copies_onto_markdown(name, rest)
     ):
         scan.writes_markdown = True
 
@@ -594,10 +660,133 @@ def _scan(command: str, scan: _Scan, depth: int = 0) -> None:
         _scan(body, scan, depth + 1)
 
 
+def _verdict(scan: _Scan, command: str) -> bool:
+    """Deny an approve command, or a markdown write in a command that carries a stamp token."""
+    return scan.approves or (scan.writes_markdown and bool(_STAMP_TOKEN.search(command)))
+
+
 def _shell_denied(command: str) -> bool:
     scan = _Scan()
     _scan(command, scan)
-    return scan.approves or (scan.writes_markdown and bool(_STAMP_TOKEN.search(command)))
+    return _verdict(scan, command)
+
+
+# ---------------------------------------------------------------------------
+# PowerShell
+# ---------------------------------------------------------------------------
+
+# Cmdlets (and their aliases) that write their path argument.
+_PS_WRITERS = frozenset({"set-content", "add-content", "out-file", "sc", "ac"})
+_PS_COPIERS = frozenset({"copy-item", "move-item"})
+
+
+def _powershell_segments(command: str) -> list[list[str]]:
+    """The command's segments as words, read with PowerShell's quoting.
+
+    Segments break on ``;``, ``|``, ``&&``, ``||``, newlines, parentheses
+    and braces outside quotes, so a ``$(...)`` subexpression or a
+    ``{...}`` script block is a segment of its own. Words break on
+    whitespace and lose their quotes; inside single quotes ``''`` is a
+    quote, and elsewhere a backtick escapes the next character.
+    """
+    segments: list[list[str]] = []
+    words: list[str] = []
+    word: list[str] = []
+    started = False
+    quote = ""
+    i, n = 0, len(command)
+
+    def end_word() -> None:
+        nonlocal started
+        if started:
+            words.append("".join(word))
+        word.clear()
+        started = False
+
+    while i < n:
+        c = command[i]
+        if quote == "'" and command.startswith("''", i):
+            word.append("'")
+            i += 2
+            continue
+        if c == "`" and quote != "'" and i + 1 < n:
+            word.append(command[i + 1])
+            started = True
+            i += 2
+            continue
+        if quote:
+            if c == quote:
+                quote = ""
+            else:
+                word.append(c)
+        elif c in "'\"":
+            quote = c
+            started = True
+        elif c in ";|\n(){}" or command.startswith("&&", i):
+            end_word()
+            if words:
+                segments.append(words)
+                words = []
+            if command.startswith(("&&", "||"), i):
+                i += 1
+        elif c.isspace():
+            end_word()
+        else:
+            word.append(c)
+            started = True
+        i += 1
+    end_word()
+    if words:
+        segments.append(words)
+    return segments
+
+
+def _powershell_parameter(word: str, name: str) -> bool:
+    """Whether ``word`` is the parameter ``-name``, abbreviated or with a ``:value``."""
+    given = word.lower().partition(":")[0]
+    return len(given) >= 4 and f"-{name}".startswith(given)
+
+
+def _scan_powershell_segment(words: list[str], scan: _Scan) -> None:
+    """One PowerShell segment: the shell checks, then the writing cmdlets.
+
+    The call operator ``&`` before the command is dropped (dot-sourcing
+    with ``.`` is a wrapper), and the command name is compared without
+    regard to case, as PowerShell does.
+    """
+    if words[0].startswith("&"):
+        words = [words[0][1:], *words[1:]] if words[0] != "&" else words[1:]
+    if not words:
+        return
+    words = [words[0].lower(), *words[1:]]
+    _scan_segment(words, [], [], scan, 0)
+    name, rest = words[0], words[1:]
+    touches_markdown = any(_is_markdown(w) for w in rest)
+    if name in _PS_COPIERS:
+        at = next((i for i, w in enumerate(rest) if _powershell_parameter(w, "destination")), None)
+        if at is not None and ":" in rest[at]:
+            destination = rest[at].partition(":")[2]
+        elif at is not None:
+            destination = rest[at + 1] if at + 1 < len(rest) else ""
+        else:
+            operands = [w for w in rest if not w.startswith("-")]
+            destination = operands[-1] if operands else ""
+        if _is_markdown(destination):
+            scan.writes_markdown = True
+    elif (name in _PS_WRITERS and touches_markdown) or (
+        name in ("new-item", "ni")
+        and touches_markdown
+        and any(_powershell_parameter(w, "value") for w in rest)
+    ):
+        scan.writes_markdown = True
+
+
+def _powershell_denied(command: str) -> bool:
+    scan = _Scan()
+    for words in _powershell_segments(command):
+        _scan_powershell_segment(words, scan)
+    return _verdict(scan, command)
+
 
 # ---------------------------------------------------------------------------
 
@@ -607,6 +796,8 @@ def should_deny(payload: HookPayload) -> bool:
     args = payload.tool_input
     if tool in SHELL_TOOLS:
         return _shell_denied(_text(args, "command"))
+    if tool in POWERSHELL_TOOLS:
+        return _powershell_denied(_text(args, "command"))
     if tool in PATCH_TOOLS:
         return any(_patch_denied(v, payload.cwd) for v in args.values() if isinstance(v, str))
     if tool not in EDIT_TOOLS | MULTI_EDIT_TOOLS | WRITE_TOOLS:

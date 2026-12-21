@@ -10,8 +10,10 @@ Register the KITT approval-guard hook in this project. Idempotent; safe to re-ru
 For projects whose `kitt.yml` sets `crew.gates.req_review: pre_approved`. The operator records each requirement's approval with `approve-reqs.sh`, which confirms on the terminal and writes `approved: sha256:<hex>` into the file. The terminal confirmation blocks a model's shell tool from running that script; this hook adds a second layer on the model's ordinary routes to a stamp. It denies three kinds of call, telling the model to ask the operator to run the approve line:
 
 - a file-writing tool call on a `.md` file that adds a frontmatter `approved` stamp or changes it. The hook compares the `approved` value before and after the call, so one that keeps or removes the stamp passes;
-- a shell command that runs the approve command: `approve-reqs.sh` or `kitt approve-reqs`, behind wrappers (`uv run`, `uvx`, `uv tool run`, `env`, `sudo` and the like), `-c` strings, command substitutions and heredocs fed to a shell, or `python`/`node`/`perl`/`ruby` code that names `approve_reqs`, in a `-c`/`-e` string or a heredoc read on stdin. A command that only names, reads or syntax-checks the script passes, as do `kitt approve-reqs --help` and `--dry-run`;
-- a shell command that writes into a `.md` file (a redirect, `tee`, an in-place `sed` or `perl` edit, interpreter code that names a `.md` file) and carries a `sha256:` or 64-hex token.
+- a shell command that runs the approve command: `approve-reqs.sh` or `kitt approve-reqs`, behind wrappers (`uv run`, `uvx`, `uv tool run`, `env`, `sudo`, `source`, `nice` and the like), `-c` strings, `script` command strings, command substitutions and heredocs fed to a shell, or `python`/`node`/`perl`/`ruby` code that names `approve_reqs`, in a `-c`/`-e` string or a heredoc read on stdin. A command that only names, reads or syntax-checks the script passes, as do `kitt approve-reqs --help` and `--dry-run` before any bare `--`;
+- a shell command that writes into a `.md` file (a redirect, also onto a `.md.` temp name, `tee`, an in-place `sed` or `perl` edit, `mv`/`cp`/`install`/`ln -f`/`rsync` onto a `.md` path, `dd of=`, interpreter code that names a `.md` file) and carries a `sha256:` or 64-hex token.
+
+On Copilot CLI, `powershell` commands get the same checks, plus `Set-Content`, `Add-Content`, `Out-File`, `New-Item -Value`, `Copy-Item` and `Move-Item` onto a `.md` path, and the approve command run through `&` or `.`.
 
 Everything else passes untouched.
 

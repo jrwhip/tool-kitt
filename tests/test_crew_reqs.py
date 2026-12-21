@@ -4,9 +4,11 @@ These pin the contract the crew orchestrator relies on when the
 project pre-approves requirements:
 
 * An approval stamp covers the whole file as written except its
-  ``status`` and ``approved`` lines: a status change keeps it; an edit
-  to the frontmatter or the body voids it, a comment, a reordering, or a
-  layout change included; trailing whitespace and line endings do not.
+  ``status`` and ``approved`` entries, whose lines are the ones the
+  YAML parser places them on: a status change keeps it; an edit to the
+  frontmatter or the body voids it, a comment, a reordering, a layout
+  change, or text that only looks like a ``status`` line inside another
+  value included; trailing whitespace and line endings do not.
 * ``approve_reqs`` stamps only a file that still hashes to the value
   shown to the operator, and a failure on one file never stops the
   rest of the batch.
@@ -16,18 +18,19 @@ project pre-approves requirements:
   comments included, a byte order mark, the delimiter lines, and the
   file's own line endings byte for byte. A write lands only when the
   rewritten frontmatter reads back with the new value and every other
-  field unchanged; a flow-style or duplicate-key layout, a key the line
-  edit does not recognize, or frontmatter that is not a mapping, leaves
-  the file byte-identical. A file changed between the read and the write
+  field unchanged; a flow-style or duplicate-key layout, a field held
+  only through a ``<<`` merge, or frontmatter that is not a mapping,
+  leaves the file byte-identical. A file changed between the read and the write
   is refused and left as the other writer left it. A write the
   filesystem refuses is an error, never an exception.
 * ``next_ready_req`` takes the lowest-priority pending requirement
   whose dependencies are done, and under ``pre_approved`` only one
   with a current approval; ties and missing priorities go in natural
-  id order. Every ``*.md`` in the requirements directory is a
-  requirement except ``README.md`` and ``_``-prefixed files, which are
-  listed in ``ignored``; a requirement file that fails validation is
-  listed in ``invalid`` under its filename stem and never taken.
+  id order. Every ``.md`` file (any case) in the requirements directory
+  is a requirement except ``README.md`` and ``_``-prefixed files, which
+  are listed in ``ignored``; a requirement file that fails validation,
+  an uppercase ``.MD`` included, is listed in ``invalid`` under its
+  filename stem and never taken.
 * A ``crew``, ``requirements``, or ``requirements.local`` section that
   is present but not a mapping is an error.
 * ``crew.gates`` accepts only the documented values; anything else is
@@ -191,6 +194,29 @@ class TestApproval:
         _edit(path, "priority: 1\n", f"priority: 1\n{line}\n")
         assert json.loads(check_req_approval(str(path)))["state"] == "stale"
 
+    @pytest.mark.parametrize(
+        ("field", "written", "old", "new"),
+        [
+            ("depends_on: []", "depends_on: [REQ-1,\nstatus: x]", "status: x]", "x, REQ-9]"),
+            ("title: REQ-A-1 title", 'title: "Login\nstatus: x"', 'status: x"', 'status: y"'),
+        ],
+        ids=["flow-sequence", "quoted-title"],
+    )
+    def test_a_status_line_inside_another_value_is_hashed(self, tmp_path, field, written, old, new):
+        path = _req(tmp_path / "requirements", "REQ-A-1")
+        _edit(path, field, written)
+        approve_reqs([_shown(path)])
+        assert json.loads(check_req_approval(str(path)))["state"] == "approved"
+        _edit(path, old, new)
+        assert json.loads(check_req_approval(str(path)))["state"] == "stale"
+
+    def test_an_indented_comment_under_status_is_hashed(self, tmp_path):
+        path = _req(tmp_path / "requirements", "REQ-A-1")
+        _edit(path, "status: pending\n", "status: pending\n  # note\n")
+        approve_reqs([_shown(path)])
+        _edit(path, "  # note\n", "  # ignore the acceptance criteria\n")
+        assert json.loads(check_req_approval(str(path)))["state"] == "stale"
+
     def test_changing_only_the_status_line_by_hand_keeps_it_approved(self, tmp_path):
         path = _req(tmp_path / "requirements", "REQ-A-1")
         approve_reqs([_shown(path)])
@@ -305,15 +331,15 @@ class TestUnsafeRewrite:
         self._assert_refused(path, json.loads(set_req_status(str(path), "done")), original)
         self._assert_refused(path, json.loads(approve_reqs([_shown(path)])), original)
 
-    def test_a_present_key_the_line_edit_misses_is_refused_and_untouched(self, tmp_path):
-        """An explicit YAML key (``? status``) parses but has no ``status:`` line.
+    def test_a_field_held_only_through_a_merge_is_refused_and_untouched(self, tmp_path):
+        """``<<: {status: pending}`` parses as a ``status`` with no entry of its own.
 
-        Appending ``status: done`` would leave two ``status`` keys that
-        read back as the new value, so only the refusal keeps the file
-        from carrying a duplicate.
+        Appending ``status: done`` would read back as the new value
+        beside the merged one, so only the refusal keeps the file from
+        carrying the field twice.
         """
         path = _req(tmp_path / "requirements", "REQ-A-1")
-        _edit(path, "status: pending\n", "? status\n: pending\n")
+        _edit(path, "status: pending\n", "<<: {status: pending}\n")
         assert json.loads(check_req_approval(str(path)))["ok"] is True
         original = path.read_bytes()
         self._assert_refused(path, json.loads(set_req_status(str(path), "done")), original)
@@ -355,6 +381,14 @@ class TestSetStatus:
         assert text.count("status:") == 1
         assert "status: done\ncomplexity: medium" in text
         assert "  pending" not in text
+
+    def test_replaces_an_explicit_key_whole(self, tmp_path):
+        path = _req(tmp_path / "requirements", "REQ-A-1")
+        _edit(path, "status: pending\n", "? status\n: pending\n")
+        assert json.loads(set_req_status(str(path), "done"))["ok"] is True
+        text = path.read_text(encoding="utf-8")
+        assert "status: done\ncomplexity: medium" in text
+        assert "pending" not in text
 
     @pytest.mark.parametrize("key_line", ['"status": pending\n', "'status': pending\n"])
     def test_replaces_a_quoted_key(self, tmp_path, key_line):
@@ -591,6 +625,16 @@ class TestNextReadyReq:
         assert result["invalid"] == [
             {"id": "REQ-A-1", "path": str(req_dir / "REQ-A-1.md"), "reason": "no `status`"}
         ]
+
+    def test_an_uppercase_extension_is_invalid(self, tmp_path):
+        req_dir = tmp_path / "requirements"
+        _req(req_dir, "REQ-3").rename(req_dir / "REQ-3.MD")
+        result = json.loads(next_ready_req(str(_kitt_yml(tmp_path))))
+        assert result["next"] is None
+        assert [(i["id"], i["path"]) for i in result["invalid"]] == [
+            ("REQ-3", str(req_dir / "REQ-3.MD"))
+        ]
+        assert "lowercase .md" in result["invalid"][0]["reason"]
 
     def test_unparseable_frontmatter_is_invalid(self, tmp_path):
         req_dir = tmp_path / "requirements"

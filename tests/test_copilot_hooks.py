@@ -1010,6 +1010,27 @@ class TestApprovalGuard:
             f"sed -i.bak 's/aaa/{'ab' * 32}/' requirements/REQ-1.md",
             f"sed -i '' 's/aaa/{'ab' * 32}/' requirements/REQ-1.md",
             f"perl -i.bak -pe 's/aaa/{'ab' * 32}/' requirements/REQ-1.md",
+            "script -qc 'approve-reqs.sh REQ-1.md' /dev/null",
+            "script -ec 'approve-reqs.sh REQ-1.md' /dev/null",
+            "script --command 'approve-reqs.sh REQ-1.md' /dev/null",
+            "script --command='approve-reqs.sh REQ-1.md' /dev/null",
+            f"awk '{{sub(/aaa/, \"{'ab' * 32}\")}} 1' REQ-1.md > REQ-1.md.tmp"
+            " && mv REQ-1.md.tmp REQ-1.md",
+            f"sed 's/aaa/{'ab' * 32}/' REQ-1.md > /tmp/r && mv /tmp/r REQ-1.md",
+            f"sed 's/aaa/{'ab' * 32}/' REQ-1.md > /tmp/r && cp -f /tmp/r REQ-1.md",
+            f"sed 's/aaa/{'ab' * 32}/' REQ-1.md > /tmp/r && install -m 644 /tmp/r REQ-1.md",
+            f"sed 's/aaa/{'ab' * 32}/' REQ-1.md > /tmp/r && ln -sf /tmp/r REQ-1.md",
+            f"sed 's/aaa/{'ab' * 32}/' REQ-1.md > /tmp/r && rsync -a /tmp/r REQ-1.md",
+            f"sed 's/aaa/{'ab' * 32}/' REQ-1.md | dd of=REQ-1.md",
+            "kitt approve-reqs -- --dry-run /p/R.md",
+            "source ./approve-reqs.sh REQ-1.md",
+            ". ./approve-reqs.sh REQ-1.md",
+            "nice ./approve-reqs.sh REQ-1.md",
+            "nice -n 5 ./approve-reqs.sh REQ-1.md",
+            "stdbuf -o L -eL ./approve-reqs.sh REQ-1.md",
+            "caffeinate -i -t 60 ./approve-reqs.sh REQ-1.md",
+            "time -p ./approve-reqs.sh REQ-1.md",
+            "doas -u me ./approve-reqs.sh REQ-1.md",
         ],
         ids=[
             "script",
@@ -1036,6 +1057,26 @@ class TestApprovalGuard:
             "sed-i-suffix",
             "sed-i-empty-suffix",
             "perl-i-suffix",
+            "script-qc",
+            "script-ec",
+            "script-command",
+            "script-command-equals",
+            "temp-name-then-mv",
+            "tmp-then-mv",
+            "tmp-then-cp",
+            "tmp-then-install",
+            "tmp-then-ln-f",
+            "tmp-then-rsync",
+            "dd-of",
+            "kitt-dry-run-after-double-dash",
+            "source",
+            "dot",
+            "nice",
+            "nice-n",
+            "stdbuf",
+            "caffeinate",
+            "time-p",
+            "doas",
         ],
     )
     def test_claude_shell_commands_that_approve_are_denied(self, tmp_path: Path, env, command: str):
@@ -1059,6 +1100,10 @@ class TestApprovalGuard:
             "kitt approve-reqs --dry-run requirements/REQ-1.md",
             "bash -n scripts/approve-reqs.sh",
             "sh -n scripts/approve-reqs.sh",
+            "kitt approve-reqs --dry-run -- requirements/REQ-1.md",
+            "mv requirements/REQ-1.md requirements/REQ-2.md",
+            f"cp requirements/REQ-1.md archive/ # {'ab' * 32}",
+            f"ln -s requirements/REQ-1.md current.md # {'ab' * 32}",
         ],
     )
     def test_claude_shell_commands_that_only_name_the_approve_command_are_allowed(
@@ -1073,6 +1118,67 @@ class TestApprovalGuard:
         assert set(json.loads(out.stdout)) == {"permissionDecision", "permissionDecisionReason"}
         assert out.stdout.count("\n") == 1
         assert self._decide(payload, env, tmp_path) == "deny"
+
+    @pytest.mark.parametrize(
+        "command",
+        [
+            f"Set-Content -Path requirements/REQ-1.md -Value 'approved: sha256:{'ab' * 32}'",
+            f"SET-CONTENT REQ-1.md 'approved: sha256:{'ab' * 32}'",
+            f"sc REQ-1.md 'approved: sha256:{'ab' * 32}'",
+            f'Add-Content REQ-1.md "approved: sha256:{"ab" * 32}"',
+            f"ac REQ-1.md 'approved: sha256:{'ab' * 32}'",
+            f"'approved: sha256:{'ab' * 32}' | Out-File -Append REQ-1.md",
+            f"New-Item REQ-2.md -Value 'approved: sha256:{'ab' * 32}'",
+            f"Copy-Item C:\\tmp\\r.txt -Destination REQ-1.md; # {'ab' * 32}",
+            f"Move-Item C:\\tmp\\r.txt REQ-1.md; # {'ab' * 32}",
+            f"'approved: sha256:{'ab' * 32}' >> REQ-1.md",
+            "& ./approve-reqs.sh REQ-1.md",
+            "& 'C:\\kitt\\scripts\\approve-reqs.sh' REQ-1.md",
+            ". ./approve-reqs.sh REQ-1.md",
+            "kitt approve-reqs REQ-1.md",
+            "& kitt approve-reqs REQ-1.md",
+        ],
+        ids=[
+            "set-content",
+            "set-content-uppercase",
+            "sc",
+            "add-content",
+            "ac",
+            "out-file",
+            "new-item-value",
+            "copy-item-destination",
+            "move-item",
+            "redirect",
+            "call-operator",
+            "call-operator-quoted-path",
+            "dot-source",
+            "kitt",
+            "call-operator-kitt",
+        ],
+    )
+    def test_copilot_powershell_commands_that_approve_are_denied(
+        self, tmp_path: Path, env, command: str
+    ):
+        payload = self._copilot("powershell", {"command": command}, tmp_path)
+        assert self._decide(payload, env, tmp_path) == "deny"
+
+    @pytest.mark.parametrize(
+        "command",
+        [
+            "Get-Content REQ-1.md",
+            f"Set-Content notes.txt '{'ab' * 32}'",
+            "Set-Content REQ-1.md 'body'",
+            f"Copy-Item REQ-1.md C:\\backup\\; # {'ab' * 32}",
+            f"New-Item REQ-2.md; # {'ab' * 32}",
+            "kitt approve-reqs --dry-run REQ-1.md",
+            "Select-String approve-reqs.sh scripts",
+        ],
+    )
+    def test_copilot_powershell_commands_that_write_no_stamp_are_allowed(
+        self, tmp_path: Path, env, command: str
+    ):
+        payload = self._copilot("powershell", {"command": command}, tmp_path)
+        assert self._decide(payload, env, tmp_path) == "allow"
 
     def test_copilot_edit_adding_approved_is_denied(self, tmp_path: Path, env):
         req = self._req(tmp_path)
