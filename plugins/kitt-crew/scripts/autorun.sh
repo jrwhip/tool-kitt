@@ -13,10 +13,10 @@
 # scout to coder to tester to auditor loop, or any other multi-hour agent
 # workflow) that outlast a single rate-limit window.
 #
-# CLI-agnostic by design. Default values target Claude Code (`claude --resume
-# -y`, Claude Code's rate-limit and question phrasing), but every CLI-specific
-# value is overridable via an environment variable. Point it at any CLI that
-# supports resumable sessions and produces matchable rate-limit output.
+# CLI-agnostic by design. Default values target Claude Code (its command line,
+# rate-limit messages, and question phrasing), but every CLI-specific value is
+# overridable via an environment variable. Point it at any CLI that supports
+# resumable sessions and produces matchable rate-limit output.
 #
 # ------------------------------------------------------------------------------
 # Required environment variables
@@ -31,7 +31,14 @@
 # ------------------------------------------------------------------------------
 #   CLI_RESUME_CMD  The command to run each iteration. The resume message is
 #                   piped to this command on stdin.
-#                   Default: "claude --resume -y"
+#                   Default: "claude --continue --print --permission-mode auto
+#                   --permission-prompts none"
+#                   --continue picks the most recent conversation in WORK_DIR.
+#                   To pin a session, or when other sessions run in that
+#                   directory, use "claude --resume <session-id> --print ...".
+#                   In auto mode a classifier reviews actions; with
+#                   --permission-prompts none, anything that would still
+#                   prompt is denied and the run continues.
 #                   Example for another CLI: CLI_RESUME_CMD="gemini --continue"
 #
 #   RESUME_MESSAGE  Text piped to CLI_RESUME_CMD on stdin at each iteration to
@@ -42,15 +49,20 @@
 # Optional environment variables (output matching)
 # ------------------------------------------------------------------------------
 #   RATE_LIMIT_PATTERN  Extended regex applied to the last 100 lines of
-#                       SESSION_OUTPUT to detect rate-limit exits. Defaults
-#                       match Claude Code's phrasing.
-#                       Default: "You've hit your limit|resets [0-9]+[ap]m"
+#                       SESSION_OUTPUT, ignoring case, to detect rate-limit
+#                       exits. The default matches Claude Code's limit
+#                       messages ("You've hit your session limit · resets
+#                       3:45pm"). It does not match a spend limit with no
+#                       reset time or a "You've used 85% of ..." warning.
+#                       Default: "You've hit your ([A-Za-z]+ )?limit|You've
+#                       hit your .*resets .*[0-9]+(:[0-9]{2})?[ap]m"
 #
 #   RESET_TIME_PATTERN  Extended regex matching the reset-time token itself.
-#                       Used to compute an accurate wait window. The first
-#                       "Nam" or "Npm" style match is used. Defaults match
-#                       Claude Code's phrasing.
-#                       Default: "[0-9]+[ap]m"
+#                       Used to compute an accurate wait window. The last
+#                       match in the last 100 lines is used. It must contain
+#                       a 12-hour time with a lowercase am or pm; minutes are
+#                       optional ("3pm", "3:45pm").
+#                       Default: "[0-9]+(:[0-9]{2})?[ap]m"
 #
 #   NEEDS_INPUT_PATTERN Extended regex matching phrases the CLI uses when it
 #                       is asking for human direction. Rate-limit detection
@@ -205,12 +217,14 @@ PROMPT_LOG="${PROMPT_LOG:-}"
 WAIT_TIME="${WAIT_TIME:-18000}"
 RESUME_MESSAGE="${RESUME_MESSAGE:-continue}"
 
-CLI_RESUME_CMD="${CLI_RESUME_CMD:-claude --resume -y}"
-# Default kept in a plain assignment: an apostrophe inside a double-quoted
-# ${VAR:-...} word opens a quote in bash and breaks the parse (zsh tolerates it).
-DEFAULT_RATE_LIMIT_PATTERN="You've hit your limit|resets [0-9]+[ap]m"
+CLI_RESUME_CMD="${CLI_RESUME_CMD:-claude --continue --print --permission-mode auto --permission-prompts none}"
+# Pattern defaults kept in plain assignments: inside a double-quoted ${VAR:-...}
+# word, an apostrophe opens a quote in bash and breaks the parse (zsh tolerates
+# it), and the } of a {2} interval ends the expansion in both shells.
+DEFAULT_RATE_LIMIT_PATTERN="You've hit your ([A-Za-z]+ )?limit|You've hit your .*resets .*[0-9]+(:[0-9]{2})?[ap]m"
+DEFAULT_RESET_TIME_PATTERN="[0-9]+(:[0-9]{2})?[ap]m"
 RATE_LIMIT_PATTERN="${RATE_LIMIT_PATTERN:-$DEFAULT_RATE_LIMIT_PATTERN}"
-RESET_TIME_PATTERN="${RESET_TIME_PATTERN:-[0-9]+[ap]m}"
+RESET_TIME_PATTERN="${RESET_TIME_PATTERN:-$DEFAULT_RESET_TIME_PATTERN}"
 NEEDS_INPUT_PATTERN="${NEEDS_INPUT_PATTERN:-(what would you like|do you want me to|should I |how would you like|want me to proceed|shall I |please (clarify|provide|confirm|let me know)|which option|waiting for your|need your input)}"
 BLOCKED_PATTERN="${BLOCKED_PATTERN:-PR Readiness Verdict: *BLOCKED}"
 CREW_STOP_FILE="${CREW_STOP_FILE:-$WORK_DIR/.kitt/crew-stop.json}"
@@ -296,14 +310,20 @@ check_rate_limited() {
     return 1
 }
 
-# Calculate seconds to wait until the reset time plus a 5-minute buffer
+# Calculate seconds to wait until the reset time plus a 5-minute buffer, or
+# WAIT_TIME when the output has no parsable reset time. Numbers that may be
+# zero-padded are read with 10# so 08 and 09 are not taken as octal.
 calculate_wait_time() {
     local last_lines=$(tail -100 "$SESSION_OUTPUT" 2>/dev/null)
     local reset_time=$(echo "$last_lines" | grep -oE "$RESET_TIME_PATTERN" | tail -1)
 
-    if [ -n "$reset_time" ]; then
-        local hour=$(echo "$reset_time" | grep -oE "[0-9]+")
-        local ampm=$(echo "$reset_time" | grep -oE "[ap]m")
+    local hour=$(echo "$reset_time" | grep -oE "[0-9]+" | head -1)
+    local minute=$(echo "$reset_time" | grep -oE ":[0-9]+" | head -1 | tr -d ":")
+    local ampm=$(echo "$reset_time" | grep -oE "[ap]m" | head -1)
+
+    if [ -n "$hour" ] && [ -n "$ampm" ]; then
+        hour=$((10#$hour))
+        minute=$((10#${minute:-0}))
 
         if [ "$ampm" = "pm" ] && [ "$hour" -ne 12 ]; then
             hour=$((hour + 12))
@@ -314,8 +334,8 @@ calculate_wait_time() {
         local current_hour=$(date +%H)
         local current_min=$(date +%M)
 
-        local target_seconds=$((hour * 3600 + 300))   # reset hour + 5 min buffer
-        local current_seconds=$((current_hour * 3600 + current_min * 60))
+        local target_seconds=$((hour * 3600 + minute * 60 + 300))   # reset time + 5 min buffer
+        local current_seconds=$((10#$current_hour * 3600 + 10#$current_min * 60))
         local wait=$((target_seconds - current_seconds))
 
         if [ $wait -lt 0 ]; then
@@ -459,8 +479,9 @@ while true; do
     > "$SESSION_OUTPUT"
 
     # Pipe the resume message on stdin so the CLI continues working
-    # autonomously after resume. The default CLI_RESUME_CMD uses -y to
-    # auto-accept permission prompts; other CLIs will need an equivalent.
+    # autonomously after resume. The CLI must run without a terminal and never
+    # wait on a permission prompt; the default CLI_RESUME_CMD does this with
+    # --print and --permission-prompts none.
     echo "$RESUME_MESSAGE" | eval "$CLI_RESUME_CMD" 2>&1 | tee -a "$LOG_FILE" | tee "$SESSION_OUTPUT"
 
     # pipefail makes this the CLI's (eval element's) status, not the last tee's.

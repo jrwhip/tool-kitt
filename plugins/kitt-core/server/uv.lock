@@ -1,5 +1,5 @@
 version = 1
-revision = 3
+revision = 5
 requires-python = ">=3.10, <3.15"
 resolution-markers = [
     "python_full_version >= '3.14'",
@@ -403,8 +403,8 @@ dependencies = [
     { name = "numpy", version = "2.2.6", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.11'" },
     { name = "numpy", version = "2.4.6", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version == '3.11.*'" },
     { name = "numpy", version = "2.5.4", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.12'" },
-    { name = "onnxruntime", version = "1.23.2", source = { registry = "https://pypi.org/simple" }, marker = "(python_full_version < '3.11' and sys_platform != 'darwin') or (python_full_version < '3.14' and sys_platform == 'darwin')" },
-    { name = "onnxruntime", version = "1.31.1", source = { registry = "https://pypi.org/simple" }, marker = "(python_full_version >= '3.11' and sys_platform != 'darwin') or (python_full_version >= '3.14' and sys_platform == 'darwin')" },
+    { name = "onnxruntime", version = "1.23.2", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.11' or (python_full_version >= '3.11' and python_full_version < '3.14' and sys_platform == 'darwin')" },
+    { name = "onnxruntime", version = "1.31.1", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.14' or (python_full_version >= '3.11' and python_full_version < '3.14' and sys_platform != 'darwin')" },
     { name = "pillow", version = "12.3.0", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.11'" },
     { name = "pillow", version = "13.0.0", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.11'" },
     { name = "py-rust-stemmers" },
@@ -607,26 +607,26 @@ wheels = [
 
 [[package]]
 name = "kitt"
-version = "1.0.0.dev11"
+version = "1.0.0.dev12"
 source = { editable = "." }
 dependencies = [
-    { name = "fastembed", marker = "(python_full_version < '3.14' and platform_machine != 'arm64' and sys_platform == 'darwin') or (python_full_version < '3.14' and platform_release < '23' and sys_platform == 'darwin') or (python_full_version >= '3.11' and sys_platform == 'win32') or (platform_machine == 'arm64' and platform_release >= '23' and sys_platform == 'darwin') or (platform_machine != 'ARM64' and sys_platform == 'win32') or (sys_platform != 'darwin' and sys_platform != 'win32')" },
+    { name = "fastembed", marker = "(python_full_version >= '3.11' and python_full_version < '3.14') or (python_full_version < '3.11' and platform_machine == 'arm64') or (python_full_version < '3.11' and platform_machine != 'ARM64' and platform_machine != 'arm64') or (python_full_version < '3.11' and sys_platform == 'darwin') or (python_full_version >= '3.14' and sys_platform == 'win32') or (platform_machine == 'arm64' and platform_release >= '23') or (sys_platform != 'darwin' and sys_platform != 'win32')" },
     { name = "mcp", extra = ["cli"] },
     { name = "numpy", version = "2.2.6", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.11'" },
     { name = "numpy", version = "2.4.6", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version == '3.11.*'" },
     { name = "numpy", version = "2.5.4", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.12'" },
     { name = "onnxruntime", version = "1.23.2", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.14' and sys_platform == 'darwin'" },
-    { name = "onnxruntime", version = "1.31.1", source = { registry = "https://pypi.org/simple" }, marker = "(python_full_version >= '3.14' and platform_machine == 'arm64' and platform_release >= '23' and sys_platform == 'darwin') or (python_full_version >= '3.11' and sys_platform != 'darwin')" },
+    { name = "onnxruntime", version = "1.31.1", source = { registry = "https://pypi.org/simple" }, marker = "(python_full_version >= '3.14' and platform_machine == 'arm64' and platform_release >= '23') or (python_full_version >= '3.11' and sys_platform != 'darwin')" },
     { name = "pyyaml" },
 ]
 
 [package.metadata]
 requires-dist = [
-    { name = "fastembed", marker = "(python_full_version < '3.14' and platform_machine != 'arm64' and sys_platform == 'darwin') or (python_full_version < '3.14' and platform_release < '23' and sys_platform == 'darwin') or (python_full_version >= '3.11' and sys_platform == 'win32') or (platform_machine == 'arm64' and platform_release >= '23' and sys_platform == 'darwin') or (platform_machine != 'ARM64' and sys_platform == 'win32') or (sys_platform != 'darwin' and sys_platform != 'win32')", specifier = ">=0.7" },
+    { name = "fastembed", marker = "(python_full_version >= '3.11' and python_full_version < '3.14') or (python_full_version < '3.11' and platform_machine == 'arm64') or (python_full_version < '3.11' and platform_machine != 'ARM64' and platform_machine != 'arm64') or (python_full_version < '3.11' and sys_platform == 'darwin') or (python_full_version >= '3.14' and sys_platform == 'win32') or (platform_machine == 'arm64' and platform_release >= '23') or (sys_platform != 'darwin' and sys_platform != 'win32')", specifier = ">=0.7" },
     { name = "mcp", extras = ["cli"], specifier = ">=1.0.0,<2" },
     { name = "numpy", specifier = ">=1.24" },
     { name = "onnxruntime", marker = "python_full_version < '3.14' and sys_platform == 'darwin'", specifier = "<1.24" },
-    { name = "onnxruntime", marker = "(python_full_version >= '3.14' and platform_machine == 'arm64' and platform_release >= '23' and sys_platform == 'darwin') or (python_full_version >= '3.11' and sys_platform != 'darwin')", specifier = ">=1.24.2" },
+    { name = "onnxruntime", marker = "(python_full_version >= '3.14' and platform_machine == 'arm64' and platform_release >= '23') or (python_full_version >= '3.11' and sys_platform != 'darwin')", specifier = ">=1.24.2" },
     { name = "pyyaml", specifier = ">=6.0" },
 ]
 
