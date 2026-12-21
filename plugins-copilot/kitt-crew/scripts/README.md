@@ -14,7 +14,7 @@ A migration-specific pack is not part of KITT; one that composes on top of this 
 
 Unattended-run loop for long AI CLI sessions. Detects rate-limit exits, waits for the reset window, and resumes automatically. Stops and notifies when the crew has recorded a stop (a BLOCKED audit, an escalation to a person, or a finished backlog), when a session ends with the auditor's BLOCKED verdict in its output (unless the project's `kitt.yml` sets `blocker_triage: orchestrator`), or when the CLI is asking for human input. Otherwise exits with an informative code for supervised review.
 
-CLI-agnostic by design. Defaults target Claude Code (`claude --resume -y`, Claude Code's rate-limit and question phrasing), but every CLI-specific value is overridable via an environment variable. Point it at any CLI that supports resumable sessions and produces matchable rate-limit output.
+CLI-agnostic by design. Defaults target Claude Code (its command line, rate-limit messages, and question phrasing), but every CLI-specific value is overridable via an environment variable. Point it at any CLI that supports resumable sessions and produces matchable rate-limit output.
 
 ### When to use it
 
@@ -38,15 +38,19 @@ CLI-agnostic by design. Defaults target Claude Code (`claude --resume -y`, Claud
 
 | Variable | Default | Purpose |
 |---|---|---|
-| `CLI_RESUME_CMD` | `claude --resume -y` | The command to run each iteration. The resume message is piped to this command on stdin. |
+| `CLI_RESUME_CMD` | `claude --continue --print --permission-mode auto --permission-prompts none` | The command to run each iteration. The resume message is piped to this command on stdin. |
 | `RESUME_MESSAGE` | `continue` | Text piped to `CLI_RESUME_CMD` on each iteration to kick the agent back into motion. |
+
+`--continue` picks the most recent conversation in `WORK_DIR`. To pin a specific session, or when other sessions run in that directory, override the command with `claude --resume <session-id> --print --permission-mode auto --permission-prompts none`.
+
+In auto mode a classifier reviews actions. With `--permission-prompts none`, anything that would still prompt is denied and the run continues.
 
 ### Optional environment variables (output matching)
 
 | Variable | Default | Purpose |
 |---|---|---|
-| `RATE_LIMIT_PATTERN` | `You've hit your limit\|resets [0-9]+[ap]m` | Extended regex applied to the last 100 lines of session output to detect rate-limit exits. |
-| `RESET_TIME_PATTERN` | `[0-9]+[ap]m` | Extended regex matching the reset-time token itself. Used to compute an accurate wait window. |
+| `RATE_LIMIT_PATTERN` | `You've hit your ([A-Za-z]+ )?limit\|You've hit your .*resets .*[0-9]+(:[0-9]{2})?[ap]m` | Extended regex applied to the last 100 lines of session output, ignoring case, to detect rate-limit exits. |
+| `RESET_TIME_PATTERN` | `[0-9]+(:[0-9]{2})?[ap]m` | Extended regex matching the reset-time token itself; the last match is used. Used to compute an accurate wait window. |
 | `NEEDS_INPUT_PATTERN` | see script | Extended regex matching phrases the CLI uses when it needs human direction. Rate-limit detection takes precedence. |
 | `BLOCKED_PATTERN` | `PR Readiness Verdict: *BLOCKED` | Extended regex applied to the last 100 lines of session output to detect a BLOCKED audit verdict. On match the script exits `3` instead of resuming, before rate-limit detection runs. Skipped under orchestrator blocker triage (see "Blocked-verdict detection" below). The default matches the crew auditor's verdict line without matching `UNBLOCKED`. |
 
@@ -139,7 +143,16 @@ When the crew orchestrator stops for a person or finishes a backlog, it calls th
 
 ### Heuristics used for control flow
 
-**Rate-limit detection:** greps the last 100 lines of session output against `RATE_LIMIT_PATTERN`. If it matches, the script extracts the reset time using `RESET_TIME_PATTERN`, computes a wait window from it (plus a 5-minute buffer), and sleeps before resuming. Defaults match Claude Code's output format (`You've hit your limit ... resets Xam|pm`).
+**Rate-limit detection:** greps the last 100 lines of session output against `RATE_LIMIT_PATTERN`. If it matches, the script extracts the reset time using `RESET_TIME_PATTERN`, computes a wait window from it (plus a 5-minute buffer, kept between 5 minutes and 6 hours), and sleeps before resuming. With no parsable reset time it sleeps `WAIT_TIME`. Defaults match Claude Code's limit messages:
+
+```text
+You've hit your session limit · resets 3:45pm
+You've hit your weekly limit · resets Mon 12:00am
+You've hit your Opus limit · resets 3:45pm
+You've hit your monthly spend limit · your session limit resets 3:45pm
+```
+
+The day in a weekly reset is not read: the script resumes at the computed time or after 6 hours, whichever is sooner, and waits again if the limit still holds. Two messages do not match, because waiting is not the answer to either: a spend limit with no reset time (`You've hit your monthly spend limit · raise it at https://...`) and a usage warning (`You've used 85% of your session limit · resets 3:45pm`).
 
 **User-input detection:** greps the last 50 lines of session output against `NEEDS_INPUT_PATTERN`. Defaults match common question phrases used by Claude Code. Rate-limit detection takes precedence; a rate-limit exit is never treated as a question.
 
@@ -149,7 +162,7 @@ Checks run in this order after each session: Ctrl+C, the crew stop record, BLOCK
 
 The check is skipped when `KITT_YML` has a line matching `^[[:space:]]*blocker_triage:[[:space:]]*orchestrator([[:space:]]|#|$)`. Under orchestrator triage the orchestrator routes a BLOCKED verdict back to the crew and keeps working, and the crew records every stop that needs a person in the crew stop record, which is read first; a verdict in the output is routine there, so a rate-limited session with one waits and resumes. Any other value, a missing file, or a workspace-root `kitt.yml` (which carries no crew gates) keeps the check.
 
-Note: `RESET_TIME_PATTERN` must match a token that ends in `am`/`pm` (the parser extracts the hour and an `[ap]m` suffix to compute the wait window). A pattern like `[0-9]+:[0-9]+` matches, but the parse of its result fails; keep the `[ap]m` token in any override.
+Note: a `RESET_TIME_PATTERN` override must match text containing a 12-hour time with a lowercase `am` or `pm`, such as `3pm`, `3 pm`, or `3:45pm`. The parser takes the first number in the match as the hour, the digits after the first colon (if any) as the minutes, and the first `am` or `pm`, so keep dates and other numbers out of the match. When the match has no `am` or `pm`, as with `[0-9]+:[0-9]+`, the script waits `WAIT_TIME`.
 
 These heuristics are intentionally narrow to avoid false positives. False negatives will happen. Use this script only on work where you are comfortable with the agent making progress between your checks.
 
@@ -161,4 +174,4 @@ These heuristics are intentionally narrow to avoid false positives. False negati
 
 ## Provenance
 
-Adapted from a project-specific version authored by a colleague for an internal migration proof of value. The original hardcoded working directory paths, the prompt log file location, and the CLI invocation (`claude --resume -y`). This version accepts all three via environment variables, disables prompt-log integration by default (so callers opt in rather than opt out), and parameterizes the rate-limit and user-input detection regexes so the script works with any CLI that has resumable sessions.
+Adapted from a project-specific version authored by a colleague for an internal migration proof of value. The original hardcoded working directory paths, the prompt log file location, and the CLI invocation. This version accepts all three via environment variables, disables prompt-log integration by default (so callers opt in rather than opt out), and parameterizes the rate-limit and user-input detection regexes so the script works with any CLI that has resumable sessions.

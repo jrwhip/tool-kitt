@@ -339,3 +339,98 @@ def test_autorun_reads_the_stop_record_under_a_relative_work_dir(tmp_path: Path,
         tmp_path, shell, "working...", record=stop_record("complete"), relative_work_dir=True
     )
     assert result.returncode == 5, result.stdout + result.stderr
+
+
+def run_default_autorun(
+    tmp_path: Path, shell: str, first_session: str
+) -> tuple[subprocess.CompletedProcess[str], list[str], list[str]]:
+    """Run autorun.sh with its default command and patterns.
+
+    A fake ``claude`` on PATH records its arguments and stdin, prints
+    ``first_session`` the first time and "done" after that. The clock reads
+    08:10. Returns the result, the recorded calls, and the recorded sleeps.
+    """
+    work_dir = tmp_path / "work"
+    work_dir.mkdir()
+    fake_bin = tmp_path / "bin"
+    fake_bin.mkdir()
+    calls = tmp_path / "calls.txt"
+    sleeps = tmp_path / "sleeps.txt"
+    session_file = tmp_path / "session.txt"
+    session_file.write_text(first_session + "\n", encoding="utf-8")
+    stubs = {
+        "osascript": "exit 0",
+        "sleep": f"echo \"$1\" >> '{sleeps}'",
+        "date": 'case "$1" in +%H) echo 08;; +%M) echo 10;; *) exec /bin/date "$@";; esac',
+        "claude": (
+            f"[ -e '{calls}' ] && again=1\n"
+            f"echo \"$* <$(cat)>\" >> '{calls}'\n"
+            f"if [ -n \"${{again:-}}\" ]; then echo done; else cat '{session_file}'; fi"
+        ),
+    }
+    for name, body in stubs.items():
+        (fake_bin / name).write_text(f"#!/bin/sh\n{body}\n", encoding="utf-8")
+        (fake_bin / name).chmod(0o755)
+    result = subprocess.run(
+        [shell, str(AUTORUN)],
+        capture_output=True,
+        text=True,
+        env={
+            "PATH": f"{fake_bin}{os.pathsep}{os.environ['PATH']}",
+            "HOME": str(tmp_path),
+            "WORK_DIR": str(work_dir),
+            "WAIT_TIME": "777",
+        },
+        cwd=tmp_path,
+        timeout=30,
+        check=False,
+    )
+
+    def lines(path: Path) -> list[str]:
+        return path.read_text(encoding="utf-8").splitlines() if path.exists() else []
+
+    return result, lines(calls), lines(sleeps)
+
+
+@pytest.mark.parametrize("shell", AUTORUN_SHELLS)
+def test_autorun_default_command_resumes_claude_without_a_terminal(tmp_path: Path, shell: str):
+    result, calls, _ = run_default_autorun(tmp_path, shell, "working...")
+    assert result.returncode == 1, result.stdout + result.stderr
+    assert calls == [
+        "--continue --print --permission-mode auto --permission-prompts none <continue>"
+    ]
+
+
+@pytest.mark.parametrize("shell", AUTORUN_SHELLS)
+@pytest.mark.parametrize(
+    ("message", "wait"),
+    [
+        ("You've hit your session limit · resets 11:45am", "13200"),
+        ("You've hit your Opus limit · resets 9:08am", "3780"),
+        ("You've hit your session limit · resets 9am", "3300"),
+        ("You've hit your session limit · resets 12:30pm", "15900"),
+        ("You've hit your weekly limit · resets Mon 12:00am", "21600"),
+        ("You've hit your monthly spend limit · your session limit resets 11:45am", "13200"),
+        ("You've hit your limit", "777"),
+    ],
+)
+def test_autorun_waits_out_a_usage_limit(tmp_path: Path, shell: str, message: str, wait: str):
+    """Claude Code's documented limit messages, read at 08:10, plus the 5-minute buffer."""
+    result, calls, sleeps = run_default_autorun(tmp_path, shell, message)
+    assert sleeps == [wait], result.stdout + result.stderr
+    assert len(calls) == 2
+
+
+@pytest.mark.parametrize("shell", AUTORUN_SHELLS)
+@pytest.mark.parametrize(
+    "message",
+    [
+        "You've hit your monthly spend limit · raise it at https://claude.ai/settings/usage",
+        "You've used 85% of your session limit · resets 11:45am",
+    ],
+)
+def test_autorun_does_not_wait_when_no_reset_will_help(tmp_path: Path, shell: str, message: str):
+    result, calls, sleeps = run_default_autorun(tmp_path, shell, message)
+    assert result.returncode == 1, result.stdout + result.stderr
+    assert sleeps == []
+    assert len(calls) == 1

@@ -1,7 +1,7 @@
 {
   "name": "kitt-core",
   "description": "Foundation tools: project setup, kitt.yml and AGENTS.md, requirements, handoffs, skill capture, cross-harness authoring notes, hooks for Claude Code and Copilot CLI, and the MCP server",
-  "version": "1.0.0-dev.11",
+  "version": "1.0.0-dev.12",
   "author": {
     "name": "Jared Whipple"
   },
