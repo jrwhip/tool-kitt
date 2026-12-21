@@ -62,13 +62,13 @@
 #                       match the script exits 3 instead of resuming, so the
 #                       loop never plows past a gate the auditor closed. The
 #                       check runs before rate-limit detection. It is skipped
-#                       when KITT_YML sets "blocker_triage: orchestrator":
-#                       there the orchestrator routes a BLOCKED verdict back
-#                       to the crew and keeps working, and the crew records
-#                       every stop that needs a person in CREW_STOP_FILE. The
-#                       default matches the crew auditor's verdict line
-#                       ("## PR Readiness Verdict: BLOCKED") without matching
-#                       UNBLOCKED.
+#                       when KITT_YML sets crew.gates.blocker_triage to
+#                       "orchestrator": there the orchestrator routes a
+#                       BLOCKED verdict back to the crew and keeps working,
+#                       and the crew records every stop that needs a person
+#                       in CREW_STOP_FILE. The default matches the crew
+#                       auditor's verdict line ("## PR Readiness Verdict:
+#                       BLOCKED") without matching UNBLOCKED.
 #                       Default: "PR Readiness Verdict: *BLOCKED"
 #
 # ------------------------------------------------------------------------------
@@ -95,12 +95,16 @@
 #                   orchestrator that records its stops elsewhere.
 #                   Default: $WORK_DIR/.kitt/crew-stop.json
 #
-#   KITT_YML        The project's kitt.yml, read once at start. A line
-#                   "blocker_triage: orchestrator" (any indentation, an
-#                   optional trailing comment) turns off the BLOCKED_PATTERN
-#                   check. Any other value, a missing file, or a
-#                   workspace-root kitt.yml (which carries no crew gates)
-#                   keeps the check.
+#   KITT_YML        The project's kitt.yml, read once at start. A
+#                   crew.gates.blocker_triage of exactly "orchestrator"
+#                   turns off the BLOCKED_PATTERN check. Any other value, a
+#                   missing or malformed file, or a workspace-root kitt.yml
+#                   (which carries no crew gates) keeps the check. The file
+#                   is read as YAML with python3 and PyYAML, or PyYAML
+#                   through uv; with neither, a line
+#                   "blocker_triage: orchestrator" (any indentation, the
+#                   value bare or quoted, an optional trailing comment)
+#                   turns the check off.
 #                   Default: $WORK_DIR/kitt.yml
 #
 #   PROMPT_LOG      Optional prompt log file to append lifecycle entries to
@@ -215,7 +219,43 @@ KITT_YML="${KITT_YML:-$WORK_DIR/kitt.yml}"
 # Under orchestrator blocker triage a BLOCKED verdict in the output is routed
 # back to the crew, not a stop; the crew records every stop that needs a
 # person, so the output check is off. Anything else keeps it on.
-if grep -qE '^[[:space:]]*blocker_triage:[[:space:]]*orchestrator([[:space:]]|#|$)' "$KITT_YML" 2>/dev/null; then
+#
+# crew.gates.blocker_triage is read with a YAML parser: python3 with PyYAML,
+# or else PyYAML through uv. The script prints the value, or nothing when the
+# file is malformed or has no such key. With neither available, a
+# line "blocker_triage: orchestrator" (the value bare or quoted) anywhere in
+# the file stands in for it.
+READ_BLOCKER_TRIAGE='
+import sys
+import yaml
+try:
+    with open(sys.argv[1], encoding="utf-8") as f:
+        data = yaml.safe_load(f)
+except Exception:
+    data = None
+crew = data.get("crew") if isinstance(data, dict) else None
+gates = crew.get("gates") if isinstance(crew, dict) else None
+value = gates.get("blocker_triage") if isinstance(gates, dict) else None
+print(value if isinstance(value, str) else "")
+'
+blocker_triage() {
+    if command -v python3 >/dev/null 2>&1 && python3 -c 'import yaml' >/dev/null 2>&1; then
+        python3 -c "$READ_BLOCKER_TRIAGE" "$KITT_YML" 2>/dev/null
+    elif command -v uv >/dev/null 2>&1; then
+        uv run --quiet --no-project --with pyyaml python -c "$READ_BLOCKER_TRIAGE" "$KITT_YML" 2>/dev/null
+    else
+        return 1
+    fi
+}
+if [ ! -f "$KITT_YML" ]; then
+    CHECK_BLOCKED_OUTPUT=1
+elif BLOCKER_TRIAGE="$(blocker_triage)"; then
+    if [ "$BLOCKER_TRIAGE" = "orchestrator" ]; then
+        CHECK_BLOCKED_OUTPUT=0
+    else
+        CHECK_BLOCKED_OUTPUT=1
+    fi
+elif grep -qE "^[[:space:]]*blocker_triage:[[:space:]]*(orchestrator|'orchestrator'|\"orchestrator\")([[:space:]]|#|\$)" "$KITT_YML" 2>/dev/null; then
     CHECK_BLOCKED_OUTPUT=0
 else
     CHECK_BLOCKED_OUTPUT=1

@@ -208,9 +208,13 @@ def _continues_value(line: str) -> bool:
 
 
 def _key_line(key: str) -> re.Pattern[str]:
-    """The start of ``key``'s line, written plain (``key:``) or quoted (``"key":``, ``'key':``)."""
+    """The start of ``key``'s line, written plain (``key:``) or quoted (``"key":``, ``'key':``).
+
+    The colon must end the line or be followed by whitespace, as a YAML
+    mapping key's is: ``status:note: x`` is not a ``status`` line.
+    """
     k = re.escape(key)
-    return re.compile(rf"""(?:{k}|"{k}"|'{k}')[ \t]*:""")
+    return re.compile(rf"""(?:{k}|"{k}"|'{k}')[ \t]*:(?=\s|$)""")
 
 
 def _field_span(lines: list[str], key: str) -> tuple[int, int] | None:

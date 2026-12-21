@@ -27,8 +27,10 @@ c. **autorun.sh stops on the crew's stop record.** A fake
    and stays on disk; once ``clear_crew_stop`` has deleted it, the session
    runs. With no record the auditor's BLOCKED verdict in the output exits
    3, even in a session that was then rate limited, unless the project's
-   ``kitt.yml`` sets ``blocker_triage: orchestrator``: then the rate-limited
-   session waits and resumes. Prose that mentions the escalation line does
+   ``kitt.yml`` sets ``crew.gates.blocker_triage`` to ``orchestrator``
+   (bare, quoted, or in a flow mapping; the same key under another
+   top-level key does not count): then the rate-limited session waits and
+   resumes. Prose that mentions the escalation line does
    not exit 4. A relative ``WORK_DIR`` finds the record the session wrote.
    Run under every available shell the script claims.
 """
@@ -257,8 +259,35 @@ def gates_yml(triage: str) -> str:
     )
 
 
+def _yaml_reader_available() -> bool:
+    """Whether autorun can read kitt.yml as YAML: python3 with PyYAML, or uv."""
+    python3 = shutil.which("python3")
+    if python3 and subprocess.run(
+        [python3, "-c", "import yaml"], capture_output=True, check=False
+    ).returncode == 0:
+        return True
+    return shutil.which("uv") is not None
+
+
+needs_yaml = pytest.mark.skipif(
+    not _yaml_reader_available(), reason="neither python3 with PyYAML nor uv is on PATH"
+)
+
+
 @pytest.mark.parametrize("shell", AUTORUN_SHELLS)
-@pytest.mark.parametrize("kitt_yml", [None, gates_yml("operator")], ids=["missing", "operator"])
+@pytest.mark.parametrize(
+    "kitt_yml",
+    [
+        None,
+        gates_yml("operator"),
+        pytest.param(
+            "kind: project\nother:\n  gates:\n    blocker_triage: orchestrator\n",
+            marks=needs_yaml,
+            id="orchestrator-under-another-key",
+        ),
+    ],
+    ids=["missing", "operator", None],
+)
 def test_autorun_blocked_verdict_stops_a_rate_limited_session(
     tmp_path: Path, shell: str, kitt_yml: str | None
 ):
@@ -272,8 +301,22 @@ def test_autorun_blocked_verdict_stops_a_rate_limited_session(
 
 
 @pytest.mark.parametrize("shell", AUTORUN_SHELLS)
+@pytest.mark.parametrize(
+    "kitt_yml",
+    [
+        gates_yml("orchestrator"),
+        pytest.param(gates_yml('"orchestrator"'), marks=needs_yaml, id="double-quoted"),
+        pytest.param(gates_yml("'orchestrator'"), marks=needs_yaml, id="single-quoted"),
+        pytest.param(
+            "kind: project\ncrew: {gates: {blocker_triage: orchestrator}}\n",
+            marks=needs_yaml,
+            id="flow-mapping",
+        ),
+    ],
+    ids=["plain", None, None, None],
+)
 def test_autorun_under_orchestrator_triage_waits_out_a_blocked_rate_limited_session(
-    tmp_path: Path, shell: str
+    tmp_path: Path, shell: str, kitt_yml: str
 ):
     """The orchestrator routed the verdict back to the crew; the stop record decides.
 
@@ -283,7 +326,7 @@ def test_autorun_under_orchestrator_triage_waits_out_a_blocked_rate_limited_sess
         tmp_path,
         shell,
         RATE_LIMITED_BLOCKED,
-        kitt_yml=gates_yml("orchestrator"),
+        kitt_yml=kitt_yml,
         later_session="working...",
     )
     assert result.returncode == 1, result.stdout + result.stderr

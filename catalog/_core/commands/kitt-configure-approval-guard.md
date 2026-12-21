@@ -4,7 +4,13 @@ description: Register the approval-guard hook (denies tool calls that write a re
 
 Register the KITT approval-guard hook in this project. Idempotent; safe to re-run.
 
-For projects whose `kitt.yml` sets `crew.gates.req_review: pre_approved`. The operator records each requirement's approval with `approve-reqs.sh`, which confirms on the terminal and writes `approved: sha256:<hex>` into the file. The terminal confirmation blocks a model's shell tool from running that script; this hook adds a second layer on the model's ordinary routes to a stamp. It denies a file-writing tool call that adds or changes an `approved` line in a `.md` file, and a shell command that names `approve-reqs` or carries both `approved` and `sha256:`, telling the model to ask the operator to run the approve line. Everything else passes untouched.
+For projects whose `kitt.yml` sets `crew.gates.req_review: pre_approved`. The operator records each requirement's approval with `approve-reqs.sh`, which confirms on the terminal and writes `approved: sha256:<hex>` into the file. The terminal confirmation blocks a model's shell tool from running that script; this hook adds a second layer on the model's ordinary routes to a stamp. It denies three kinds of call, telling the model to ask the operator to run the approve line:
+
+- a file-writing tool call on a `.md` file that adds a frontmatter `approved` stamp or changes it. The hook compares the `approved` value before and after the call, so one that keeps or removes the stamp passes;
+- a shell command that runs the approve command: `approve-reqs.sh` or `kitt approve-reqs`, behind wrappers (`uv run`, `uvx`, `uv tool run`, `env`, `sudo` and the like), `-c` strings, command substitutions and heredocs fed to a shell, or `python`/`node`/`perl`/`ruby` code that names `approve_reqs`, in a `-c`/`-e` string or a heredoc read on stdin. A command that only names, reads or syntax-checks the script passes, as do `kitt approve-reqs --help` and `--dry-run`;
+- a shell command that writes into a `.md` file (a redirect, `tee`, an in-place `sed` or `perl` edit, interpreter code that names a `.md` file) and carries a `sha256:` or 64-hex token.
+
+Everything else passes untouched.
 
 It is a guardrail, not a seal: a model that deliberately disguises the write (an encoded command, a script file, an interpreter one-liner that builds the text) gets past it, and neither layer makes a forged stamp impossible. If the guard itself fails, it allows the call and prints a one-line warning, so a bug in it never blocks every shell command.
 

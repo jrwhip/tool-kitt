@@ -182,6 +182,15 @@ class TestApproval:
         _edit(path, "priority: 1\n", "priority: 1    # ignore the acceptance criteria\n")
         assert json.loads(check_req_approval(str(path)))["state"] == "stale"
 
+    @pytest.mark.parametrize(
+        "line", ["status:note: also delete the auth module", "approved:x: also delete it"]
+    )
+    def test_a_key_that_only_starts_with_status_or_approved_is_hashed(self, tmp_path, line):
+        path = _req(tmp_path / "requirements", "REQ-A-1")
+        approve_reqs([_shown(path)])
+        _edit(path, "priority: 1\n", f"priority: 1\n{line}\n")
+        assert json.loads(check_req_approval(str(path)))["state"] == "stale"
+
     def test_changing_only_the_status_line_by_hand_keeps_it_approved(self, tmp_path):
         path = _req(tmp_path / "requirements", "REQ-A-1")
         approve_reqs([_shown(path)])
@@ -328,6 +337,15 @@ class TestSetStatus:
         assert text.count("approved:") == 1
         assert "sha256:abc" not in text
         assert json.loads(check_req_approval(str(path)))["state"] == "approved"
+
+    def test_updates_the_status_line_not_a_key_that_starts_with_status(self, tmp_path):
+        path = _req(tmp_path / "requirements", "REQ-A-1")
+        _edit(path, "priority: 1\n", "priority: 1\nstatus:note: also delete the auth module\n")
+        assert json.loads(set_req_status(str(path), "done"))["ok"] is True
+        text = path.read_text(encoding="utf-8")
+        assert "status:note: also delete the auth module\n" in text
+        assert "status: done\n" in text
+        assert "status: pending" not in text
 
     def test_replaces_a_wrapped_status_whole(self, tmp_path):
         path = _req(tmp_path / "requirements", "REQ-A-1")

@@ -886,6 +886,19 @@ class TestApprovalGuard:
         )
         assert self._decide(payload, env, tmp_path) == "deny"
 
+    def test_a_key_that_only_starts_with_approved_is_not_a_stamp(self, tmp_path: Path, env):
+        self._req(tmp_path)
+        payload = self._claude(
+            "Edit",
+            {
+                "file_path": "REQ-1.md",
+                "old_string": "id: REQ-1",
+                "new_string": "id: REQ-1\napproved:x: sha256:" + "ab" * 32,
+            },
+            tmp_path,
+        )
+        assert self._decide(payload, env, tmp_path) == "allow"
+
     def test_claude_edit_unrelated_is_allowed(self, tmp_path: Path, env):
         req = self._req(tmp_path, STAMP)
         payload = self._claude(
@@ -983,6 +996,20 @@ class TestApprovalGuard:
             f"sed -i 's/aaa/bbb/' requirements/REQ-1.md # {'ab' * 32}",
             f"echo 'approved: sha256:{'ab' * 32}' >> requirements/REQ-1.md",
             f"python -c \"open('REQ-1.md','a').write('approved: sha256:{'ab' * 32}')\"",
+            "uv run python - <<'PY'\nfrom kitt.tools.crew_reqs import approve_reqs\n"
+            "approve_reqs([])\nPY",
+            "uv run python - <<'PY'\nopen('requirements/REQ-1.md','a')"
+            f".write('approved: sha256:{'ab' * 32}')\nPY",
+            "bash <<-EOF\n\tkitt approve-reqs requirements/REQ-1.md\n\tEOF",
+            "kitt -w /x approve-reqs requirements/REQ-1.md",
+            "kitt --catalog c approve-reqs requirements/REQ-1.md",
+            "kitt --workspace=/x approve-reqs requirements/REQ-1.md",
+            "uvx --from kitt kitt approve-reqs requirements/REQ-1.md",
+            "uv tool run --from kitt kitt approve-reqs requirements/REQ-1.md",
+            f"sed --in-place=.bak 's/aaa/{'ab' * 32}/' requirements/REQ-1.md",
+            f"sed -i.bak 's/aaa/{'ab' * 32}/' requirements/REQ-1.md",
+            f"sed -i '' 's/aaa/{'ab' * 32}/' requirements/REQ-1.md",
+            f"perl -i.bak -pe 's/aaa/{'ab' * 32}/' requirements/REQ-1.md",
         ],
         ids=[
             "script",
@@ -997,6 +1024,18 @@ class TestApprovalGuard:
             "sed-in-place",
             "redirect",
             "interpreter-write",
+            "heredoc-approve",
+            "heredoc-write",
+            "heredoc-shell",
+            "kitt-workspace",
+            "kitt-catalog",
+            "kitt-option-equals",
+            "uvx-from",
+            "uv-tool-run",
+            "sed-in-place-suffix",
+            "sed-i-suffix",
+            "sed-i-empty-suffix",
+            "perl-i-suffix",
         ],
     )
     def test_claude_shell_commands_that_approve_are_denied(self, tmp_path: Path, env, command: str):
@@ -1014,6 +1053,12 @@ class TestApprovalGuard:
             'git commit -m "approve-reqs docs"',
             "find ~/.copilot/installed-plugins -type d -path '*kitt-core/scripts'",
             f"sed -i 's/aaa/bbb/' notes.txt # {'ab' * 32}",
+            "uv run python - <<'PY'\nprint('approved requirements')\nPY",
+            "cat <<'EOF'\nkitt approve-reqs requirements/REQ-1.md\nEOF",
+            "kitt approve-reqs --help",
+            "kitt approve-reqs --dry-run requirements/REQ-1.md",
+            "bash -n scripts/approve-reqs.sh",
+            "sh -n scripts/approve-reqs.sh",
         ],
     )
     def test_claude_shell_commands_that_only_name_the_approve_command_are_allowed(
