@@ -796,6 +796,8 @@ class TestHarnessBlocks:
 
 
 STAMP = "approved: sha256:" + "ab" * 32
+# A sed script that rewrites the stamp line.
+SED_STAMP = f"'s/^approved: .*/{STAMP}/'"
 REQ_TEXT = "---\nid: REQ-1\nstatus: pending\n---\n\n# Title\n\nBody.\n"
 
 
@@ -993,7 +995,7 @@ class TestApprovalGuard:
             "uv run --project p kitt approve-reqs requirements/REQ-1.md",
             "uv run python -m kitt.cli approve_reqs x",
             'python3 -c "from kitt.tools.crew_reqs import approve_reqs; approve_reqs([])"',
-            f"sed -i 's/aaa/bbb/' requirements/REQ-1.md # {'ab' * 32}",
+            f"sed -i 's/^status: pending$/&\\n{STAMP}/' requirements/REQ-1.md",
             f"echo 'approved: sha256:{'ab' * 32}' >> requirements/REQ-1.md",
             f"python -c \"open('REQ-1.md','a').write('approved: sha256:{'ab' * 32}')\"",
             "uv run python - <<'PY'\nfrom kitt.tools.crew_reqs import approve_reqs\n"
@@ -1006,22 +1008,22 @@ class TestApprovalGuard:
             "kitt --workspace=/x approve-reqs requirements/REQ-1.md",
             "uvx --from kitt kitt approve-reqs requirements/REQ-1.md",
             "uv tool run --from kitt kitt approve-reqs requirements/REQ-1.md",
-            f"sed --in-place=.bak 's/aaa/{'ab' * 32}/' requirements/REQ-1.md",
-            f"sed -i.bak 's/aaa/{'ab' * 32}/' requirements/REQ-1.md",
-            f"sed -i '' 's/aaa/{'ab' * 32}/' requirements/REQ-1.md",
-            f"perl -i.bak -pe 's/aaa/{'ab' * 32}/' requirements/REQ-1.md",
+            f"sed --in-place=.bak {SED_STAMP} requirements/REQ-1.md",
+            f"sed -i.bak {SED_STAMP} requirements/REQ-1.md",
+            f"sed -i '' {SED_STAMP} requirements/REQ-1.md",
+            f"perl -i.bak -pe {SED_STAMP} requirements/REQ-1.md",
             "script -qc 'approve-reqs.sh REQ-1.md' /dev/null",
             "script -ec 'approve-reqs.sh REQ-1.md' /dev/null",
             "script --command 'approve-reqs.sh REQ-1.md' /dev/null",
             "script --command='approve-reqs.sh REQ-1.md' /dev/null",
-            f"awk '{{sub(/aaa/, \"{'ab' * 32}\")}} 1' REQ-1.md > REQ-1.md.tmp"
+            f"awk '/^approved:/ {{$0 = \"{STAMP}\"}} 1' REQ-1.md > REQ-1.md.tmp"
             " && mv REQ-1.md.tmp REQ-1.md",
-            f"sed 's/aaa/{'ab' * 32}/' REQ-1.md > /tmp/r && mv /tmp/r REQ-1.md",
-            f"sed 's/aaa/{'ab' * 32}/' REQ-1.md > /tmp/r && cp -f /tmp/r REQ-1.md",
-            f"sed 's/aaa/{'ab' * 32}/' REQ-1.md > /tmp/r && install -m 644 /tmp/r REQ-1.md",
-            f"sed 's/aaa/{'ab' * 32}/' REQ-1.md > /tmp/r && ln -sf /tmp/r REQ-1.md",
-            f"sed 's/aaa/{'ab' * 32}/' REQ-1.md > /tmp/r && rsync -a /tmp/r REQ-1.md",
-            f"sed 's/aaa/{'ab' * 32}/' REQ-1.md | dd of=REQ-1.md",
+            f"sed {SED_STAMP} REQ-1.md > /tmp/r && mv /tmp/r REQ-1.md",
+            f"sed {SED_STAMP} REQ-1.md > /tmp/r && cp -f /tmp/r REQ-1.md",
+            f"sed {SED_STAMP} REQ-1.md > /tmp/r && install -m 644 /tmp/r REQ-1.md",
+            f"sed {SED_STAMP} REQ-1.md > /tmp/r && ln -sf /tmp/r REQ-1.md",
+            f"sed {SED_STAMP} REQ-1.md > /tmp/r && rsync -a /tmp/r REQ-1.md",
+            f"sed {SED_STAMP} REQ-1.md | dd of=REQ-1.md",
             "kitt approve-reqs -- --dry-run /p/R.md",
             "source ./approve-reqs.sh REQ-1.md",
             ". ./approve-reqs.sh REQ-1.md",
@@ -1031,6 +1033,25 @@ class TestApprovalGuard:
             "caffeinate -i -t 60 ./approve-reqs.sh REQ-1.md",
             "time -p ./approve-reqs.sh REQ-1.md",
             "doas -u me ./approve-reqs.sh REQ-1.md",
+            "s=$(find ~/.claude/plugins/cache -maxdepth 5 -path"
+            " '*/kitt-core/*/scripts/approve-reqs.sh' 2>/dev/null"
+            " | awk -F/ '{print $(NF-2) \"\\t\" $0}' | sort -V | tail -1 | cut -f2);"
+            ' [ -n "$s" ] || { echo "kitt-core approve-reqs.sh not found"; false; }'
+            ' && "$s" requirements/REQ-1.md@sha256:' + "ab" * 32,
+            "approve-reqs.sh -- --dry-run REQ-1.md",
+            'eval "approve-reqs.sh requirements/REQ-1.md"',
+            "eval kitt approve-reqs requirements/REQ-1.md",
+            "watch -n 5 ./approve-reqs.sh REQ-1.md",
+            "watch -d -n 1 'kitt approve-reqs REQ-1.md'",
+            "find requirements -name '*.md' -exec ./approve-reqs.sh {} \\;",
+            "find requirements -name '*.md' -execdir kitt approve-reqs {} +",
+            "find requirements -name '*.md' -ok sh -c 'approve-reqs.sh \"$1\"' sh {} ';'",
+            "find requirements -okdir approve-reqs.sh {} +",
+            f"cat > requirements/REQ-1.md <<EOF\n---\nid: REQ-1\n{STAMP}\n---\nEOF",
+            f"printf 'id: REQ-1\\n{STAMP}\\n' > REQ-1.md",
+            f"echo '{STAMP}' &>> REQ-1.md",
+            f"echo '{STAMP}' >| REQ-1.md",
+            f"echo '{STAMP}' 2>/dev/null >REQ-1.md",
         ],
         ids=[
             "script",
@@ -1077,6 +1098,21 @@ class TestApprovalGuard:
             "caffeinate",
             "time-p",
             "doas",
+            "approve-line",
+            "approve-reqs-dry-run-after-double-dash",
+            "eval-string",
+            "eval-words",
+            "watch",
+            "watch-string",
+            "find-exec",
+            "find-execdir",
+            "find-ok-shell",
+            "find-okdir",
+            "heredoc-redirect",
+            "printf-escape",
+            "redirect-ampersand-append",
+            "redirect-clobber",
+            "redirect-after-descriptor",
         ],
     )
     def test_claude_shell_commands_that_approve_are_denied(self, tmp_path: Path, env, command: str):
@@ -1104,6 +1140,16 @@ class TestApprovalGuard:
             "mv requirements/REQ-1.md requirements/REQ-2.md",
             f"cp requirements/REQ-1.md archive/ # {'ab' * 32}",
             f"ln -s requirements/REQ-1.md current.md # {'ab' * 32}",
+            'git commit -m "bump image to sha256:abc" -m "rename a -> notes.md"',
+            f"cat > docs/deploy.md <<EOF\nimage: app@sha256:{'cd' * 32}\nEOF",
+            f"sed -i 's/{'ab' * 32}/{'cd' * 32}/' requirements/REQ-1.md",
+            f"echo '{STAMP}' > notes.txt",
+            "approve-reqs.sh --help",
+            "./approve-reqs.sh --dry-run requirements/REQ-1.md",
+            "watch -n 5 git status",
+            "eval echo approve-reqs.sh",
+            "find requirements -name '*.md' -exec grep -l approved {} +",
+            "ls requirements 2>&1 > listing.txt",
         ],
     )
     def test_claude_shell_commands_that_only_name_the_approve_command_are_allowed(
@@ -1129,8 +1175,8 @@ class TestApprovalGuard:
             f"ac REQ-1.md 'approved: sha256:{'ab' * 32}'",
             f"'approved: sha256:{'ab' * 32}' | Out-File -Append REQ-1.md",
             f"New-Item REQ-2.md -Value 'approved: sha256:{'ab' * 32}'",
-            f"Copy-Item C:\\tmp\\r.txt -Destination REQ-1.md; # {'ab' * 32}",
-            f"Move-Item C:\\tmp\\r.txt REQ-1.md; # {'ab' * 32}",
+            f"'{STAMP}' > C:\\tmp\\r.txt; Copy-Item C:\\tmp\\r.txt -Destination REQ-1.md",
+            f"'{STAMP}' > C:\\tmp\\r.txt; Move-Item C:\\tmp\\r.txt REQ-1.md",
             f"'approved: sha256:{'ab' * 32}' >> REQ-1.md",
             "& ./approve-reqs.sh REQ-1.md",
             "& 'C:\\kitt\\scripts\\approve-reqs.sh' REQ-1.md",
@@ -1172,6 +1218,9 @@ class TestApprovalGuard:
             f"New-Item REQ-2.md; # {'ab' * 32}",
             "kitt approve-reqs --dry-run REQ-1.md",
             "Select-String approve-reqs.sh scripts",
+            f"'image: app@sha256:{'cd' * 32}' | Out-File docs/deploy.md",
+            'Write-Output "rename a -> notes.md"',
+            f"'{STAMP}' 2>&1 > notes.txt",
         ],
     )
     def test_copilot_powershell_commands_that_write_no_stamp_are_allowed(
@@ -1227,6 +1276,30 @@ class TestApprovalGuard:
         )
         payload = self._copilot("apply_patch", {"input": patch}, tmp_path)
         assert self._decide(payload, env, tmp_path) == decision
+
+    def test_copilot_apply_patch_moving_a_stamp_onto_a_requirement_is_denied(
+        self, tmp_path: Path, env
+    ):
+        self._req(tmp_path)
+        notes = tmp_path / "notes.txt"
+        notes.write_text(REQ_TEXT.replace("status: pending\n", f"status: pending\n{STAMP}\n"))
+        patch = (
+            "*** Begin Patch\n*** Update File: notes.txt\n*** Move to: REQ-1.md\n@@\n"
+            "-Body.\n+Body!\n*** End Patch\n"
+        )
+        payload = self._copilot("apply_patch", {"input": patch}, tmp_path)
+        assert self._decide(payload, env, tmp_path) == "deny"
+
+    def test_copilot_apply_patch_moving_an_unstamped_requirement_is_allowed(
+        self, tmp_path: Path, env
+    ):
+        self._req(tmp_path)
+        patch = (
+            "*** Begin Patch\n*** Update File: REQ-1.md\n*** Move to: REQ-2.md\n@@\n"
+            "-Body.\n+Body!\n*** End Patch\n"
+        )
+        payload = self._copilot("apply_patch", {"input": patch}, tmp_path)
+        assert self._decide(payload, env, tmp_path) == "allow"
 
     def test_copilot_ordinary_calls_are_allowed(self, tmp_path: Path, env):
         for tool, args in [("bash", {"command": "git status"}), ("view", {"path": "REQ-1.md"})]:

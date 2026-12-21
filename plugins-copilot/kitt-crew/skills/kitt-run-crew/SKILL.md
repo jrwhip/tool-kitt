@@ -83,7 +83,7 @@ Runs after REQ resolution pre-flight and before the CRAG pre-step, on every sequ
 
 **When the gate passes**, with a local source, call `set_req_status(path, "in_progress")` at once, before the CRAG pre-step and the scout. From then on the REQ is `in_progress` for the rest of its run, including while it is held for designer baseline approval, so `next_ready_req` never hands it out again.
 
-**What one approval covers.** This REQ, at the text the operator just read, for the rest of the session; later `pre_approved` runs carry it only if the operator stamped it. The blocker-fix sequence does not re-gate — the REQ did not change, the code did. An approval covers the whole file as written except its `status` and `approved` lines, so any other edit after approval, a frontmatter comment included, voids it (a stamp goes `stale`): re-enter this gate before the next dispatch.
+**What one approval covers.** This REQ, at the text the operator just read, for the rest of the session; later `pre_approved` runs carry it only if the operator stamped it. The blocker-fix sequence does not re-gate — the REQ did not change, the code did. An approval covers every line of the file as written, with only the values of `status` and `approved` ignored, so any other edit after approval, a frontmatter comment included, voids it (a stamp goes `stale`): re-enter this gate before the next dispatch.
 
 **`source: jira`:** on **Edit**, the orchestrator writes the issue only if the Atlassian MCP exposes a write tool in this session. When it does not, say so plainly, let the operator edit the issue, then re-fetch and re-show rather than editing a local copy that the next dispatch would not see.
 

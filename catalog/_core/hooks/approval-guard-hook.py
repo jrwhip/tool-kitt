@@ -11,22 +11,31 @@ requirement approval, the ``approved: sha256:<hex>`` stamp that
   handler reads the file (a missing file is empty), applies the call to
   it, and compares the ``approved`` value before and after, so a call
   that keeps or removes the stamp passes and one that changes only the
-  hash is denied. When the text after the call cannot be computed (the
-  replaced text is not in the file, the file cannot be read), the call
-  is denied if its text carries an ``approved`` key line or a hash;
+  hash is denied. An ``apply_patch`` section that moves a file counts
+  when its source or its destination is a ``.md`` path, and compares
+  the destination's current text with the patched source. When the text
+  after the call cannot be computed (the replaced text is not in the
+  file, the file cannot be read), the call is denied if its text
+  carries an ``approved`` key line or a hash;
 * a shell command that runs the approve command: a segment whose
   command is ``approve-reqs.sh`` or ``kitt approve-reqs`` (past kitt's
-  top-level options; ``--help`` and ``--dry-run`` before any bare
-  ``--`` pass), behind any wrapper, ``-c`` or ``--command`` string,
-  command substitution or heredoc fed to a shell, or interpreter code
-  (a ``-c``/``-e`` string, or a heredoc the interpreter reads on stdin)
-  that names ``approve_reqs``. Reading, searching, syntax-checking
-  (``bash -n``) or naming the script passes;
-* a shell command that writes into a ``.md`` file (a redirect, also
-  onto a ``.md.`` temp name, ``tee``, ``sed -i``, ``perl -pi``, ``mv``,
-  ``cp``, ``install``, ``ln -f`` or ``rsync`` onto a ``.md`` path,
-  ``dd of=``, interpreter code that names a ``.md`` file) and carries a
-  ``sha256:`` or 64-hex token anywhere in the command.
+  top-level options; for either, ``--help`` and ``--dry-run`` before
+  any bare ``--`` pass), behind any wrapper, ``-c`` or ``--command``
+  string, ``eval``, ``watch``, ``find -exec``, command substitution
+  (also one assigned to a variable that a later segment runs) or
+  heredoc fed to a shell, or interpreter code (a ``-c``/``-e`` string, or a
+  heredoc the interpreter reads on stdin) that names ``approve_reqs``.
+  Reading, searching, syntax-checking (``bash -n``) or naming the
+  script passes;
+* a shell command that writes into a ``.md`` file (an unquoted
+  redirect operator onto a ``.md`` file or a ``.md.`` temp name,
+  ``tee``, ``sed -i``, ``perl -pi``, ``mv``, ``cp``, ``install``,
+  ``ln -f`` or ``rsync`` onto a ``.md`` path, ``dd of=``, interpreter
+  code that names a ``.md`` file) and whose text, heredoc bodies
+  included, carries an ``approved`` key line (see
+  :data:`_SHELL_APPROVED`). A hash on its own is not a stamp, so a
+  command that writes a digest into a document, or rewrites only the
+  hash of an existing stamp, passes.
 
 Copilot CLI's ``powershell`` commands get the same checks, read with
 PowerShell's quoting, the call operator ``&`` and dot-sourcing, plus the
@@ -60,6 +69,7 @@ import json
 import re
 import shlex
 import sys
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
@@ -84,6 +94,15 @@ _APPROVED_LINE = re.compile(r"""^([ \t]*)(["']?)approved\2[ \t]*:(?=\s|$)(.*)$""
 _APPROVED_ANYWHERE = re.compile(r"""^[ \t]*(["']?)approved\1[ \t]*:(?=\s|$)""", re.MULTILINE)
 _TRAILING_COMMENT = re.compile(r"[ \t]+#.*$")
 _STAMP_TOKEN = re.compile(r"sha256:|(?<![0-9a-fA-F])[0-9a-fA-F]{64}(?![0-9a-fA-F])")
+# An ``approved`` key line in a shell command's text: the key, quoted or
+# not, then a colon not followed by a letter, digit, ``_`` or ``-``
+# (``approved:x`` is a different key), where a line of the written text
+# can start: at a line start (a heredoc body), after a ``\n`` or ``\r``
+# escape (or PowerShell's `` `n ``), after a regular expression's ``^``
+# anchor, or at the start of a quoted string (``'approved: sha256:...'``).
+_SHELL_APPROVED = re.compile(
+    r"""(?:^|\\[nr]|`[nr]|[\^'"])[ \t]*(["']?)approved\1[ \t]*:(?![\w-])""", re.MULTILINE
+)
 _APPROVE_NAME = re.compile(r"approve[-_]reqs", re.IGNORECASE)
 
 
@@ -197,11 +216,16 @@ def _insert(text: str, line_number: Any, new: str) -> str:
     return "".join(lines)
 
 
-def _edit_denied(path: Path, apply: Any, *call_text: str) -> bool:
-    """Compare the stamp before and after ``apply(before)``; fall back on the call's text."""
+def _edit_denied(path: Path, apply: Any, *call_text: str, source: Path | None = None) -> bool:
+    """Compare the stamp in ``path`` before and after the call; fall back on the call's text.
+
+    The text after the call is ``apply`` run on ``path``'s current text,
+    or on ``source``'s when the call writes another file's text onto
+    ``path`` (a patch that moves a file).
+    """
     try:
         before = _read(path)
-        return _stamp_changed(before, apply(before))
+        return _stamp_changed(before, apply(_read(source) if source else before))
     except _Unknown:
         return _looks_like_stamp(*call_text)
 
@@ -242,18 +266,31 @@ def _file_tool_denied(tool: str, args: dict[str, Any], path: Path) -> bool:
 
 # apply_patch bodies in the ``*** Begin Patch`` format: per-file sections,
 # each update made of hunks whose `` ``/``-`` lines are the text replaced
-# and whose `` ``/``+`` lines are its replacement.
+# and whose `` ``/``+`` lines are its replacement. An update may carry a
+# ``*** Move to:`` line naming the path its result is written to.
 _PATCH_FILE = re.compile(r"^\*\*\* (Add|Update|Delete) File: (.+)$")
+_PATCH_MOVE = re.compile(r"^\*\*\* Move to: (.+)$")
 
 
-def _patch_sections(patch: str) -> list[tuple[str, str, list[str]]]:
-    sections: list[tuple[str, str, list[str]]] = []
+@dataclass
+class _PatchSection:
+    action: str
+    path: str
+    destination: str = ""
+    body: list[str] = field(default_factory=list)
+
+
+def _patch_sections(patch: str) -> list[_PatchSection]:
+    sections: list[_PatchSection] = []
     for line in patch.splitlines():
         match = _PATCH_FILE.match(line)
+        move = _PATCH_MOVE.match(line)
         if match:
-            sections.append((match.group(1), match.group(2).strip(), []))
+            sections.append(_PatchSection(match.group(1), match.group(2).strip()))
+        elif sections and move:
+            sections[-1].destination = move.group(1).strip()
         elif sections and not line.startswith("*** "):
-            sections[-1][2].append(line)
+            sections[-1].body.append(line)
     return sections
 
 
@@ -280,15 +317,21 @@ def _patch_denied(patch: str, cwd: str) -> bool:
             return False
         added = [line[1:] for line in patch.splitlines() if line.startswith("+")]
         return _looks_like_stamp("\n".join(added))
-    for action, name, body in sections:
-        if action == "Delete" or not _is_markdown(name):
+    for section in sections:
+        destination = section.destination or section.path
+        if section.action == "Delete" or not (
+            _is_markdown(section.path) or _is_markdown(destination)
+        ):
             continue
-        added = "\n".join(line[1:] for line in body if line.startswith("+"))
-        if action == "Add":
+        added = "\n".join(line[1:] for line in section.body if line.startswith("+"))
+        if section.action == "Add":
             if _stamp_changed("", added + "\n"):
                 return True
         elif _edit_denied(
-            _resolve(name, cwd), lambda before, body=body: _apply_hunks(before, body), added
+            _resolve(destination, cwd),
+            lambda text, body=section.body: _apply_hunks(text, body),
+            added,
+            source=_resolve(section.path, cwd) if section.destination else None,
         ):
             return True
     return False
@@ -300,11 +343,14 @@ def _patch_denied(patch: str, cwd: str) -> bool:
 
 _ASSIGNMENT = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*=")
 _PLACEHOLDER = re.compile(r"KITTSUBST(\d+)X")
+_VARIABLE = re.compile(r"^\$\{?([A-Za-z_][A-Za-z0-9_]*)\}?$")
 _INTERPRETER = re.compile(r"^(python[0-9.]*|node|perl|ruby)$")
-_REDIRECT = re.compile(r">\|?([^>]*)$")
 # ``<<WORD``, ``<<-WORD``, ``<<'WORD'``, ``<<"WORD"``: the heredoc operator
 # and its delimiter word, quotes and backslashes included.
 _HEREDOC = re.compile(r"""<<(-?)[ \t]*((?:'[^'\n]*'|"[^"\n]*"|\\.|[^\s;&|()<>'"\\])+)""")
+# Characters that may lead a redirect operator: a file descriptor, or
+# the ``&`` of ``&>``.
+_REDIRECT_PREFIX = frozenset("0123456789&")
 _RESERVED = frozenset({"!", "{", "}", "if", "then", "elif", "else", "do", "while", "until"})
 _SHELLS = frozenset({"bash", "sh", "zsh"})
 _UV_VALUES = frozenset(
@@ -330,6 +376,8 @@ _WRAPPERS: dict[str, frozenset[str]] = {
     "timeout": frozenset({"-s", "-k", "--signal", "--kill-after"}),
     "xargs": frozenset({"-I", "-n", "-P", "-L", "-s", "-d", "-E", "-a"}),
     "command": frozenset(),
+    "eval": frozenset(),
+    "watch": frozenset({"-n", "--interval"}),
     "uv": _UV_VALUES,
     "uvx": _UV_VALUES,
     "run": _UV_VALUES,
@@ -337,10 +385,14 @@ _WRAPPERS: dict[str, frozenset[str]] = {
 # Wrappers followed by one positional argument before the command:
 # ``script``'s output file and ``timeout``'s duration.
 _POSITIONAL = frozenset({"script", "timeout"})
+# Wrappers that join the rest of their words into a command string.
+_JOINED = frozenset({"eval", "watch"})
+# ``find`` actions that run a command, which ends at a ``;`` or ``+`` word.
+_FIND_EXEC = frozenset({"-exec", "-execdir", "-ok", "-okdir"})
 # kitt's top-level options that take a value (see ``kitt.cli``), and the
-# subcommand options with which ``approve-reqs`` stamps nothing.
+# ``approve-reqs`` options with which it stamps nothing.
 _KITT_VALUES = frozenset({"-w", "--workspace", "--catalog"})
-_KITT_NO_STAMP = frozenset({"-h", "--help", "--dry-run"})
+_APPROVE_NO_STAMP = frozenset({"-h", "--help", "--dry-run"})
 _MAX_DEPTH = 8
 
 
@@ -368,27 +420,39 @@ def _matching_paren(text: str, start: int) -> int:
     return len(text)
 
 
-def _split(command: str) -> tuple[list[tuple[str, list[str]]], list[str]]:
-    """The command's segments, each with its heredoc bodies, and its substitutions.
+@dataclass
+class _Segment:
+    """One simple command: its text, its heredoc bodies and its redirect targets."""
+
+    text: str
+    heredocs: list[str] = field(default_factory=list)
+    redirects: list[str] = field(default_factory=list)
+
+
+def _split(command: str, bodies: list[str]) -> list[_Segment]:
+    """The command's segments; each substitution's body is appended to ``bodies``.
 
     Segments break on ``;``, ``&&``, ``||``, ``|``, ``&``, newlines and
     parentheses outside quotes. Each ``$(...)``, ``<(...)``, ``>(...)``
     or backtick substitution is cut out into its own body and leaves a
-    ``KITTSUBST<n>X`` placeholder in the segment. Each heredoc operator
-    is cut out of its segment, and the lines after the next newline, up
-    to the delimiter line, go with that segment as the heredoc's body.
+    ``KITTSUBST<n>X`` placeholder, ``n`` its index in ``bodies``. Each
+    heredoc operator is cut out of its segment, and the lines after the
+    next newline, up to the delimiter line, go with that segment as the
+    heredoc's body. Each redirect operator outside quotes (``>``,
+    ``>>``, ``>|``, ``&>``, ``&>>``, with any file descriptor before it)
+    is cut out with its target word, which goes with the segment
+    unquoted; a ``>&`` onto a descriptor number or ``-`` writes no file.
     """
-    segments: list[str] = []
-    heredocs: dict[int, list[str]] = {}
-    pending: list[tuple[int, str, bool]] = []
-    bodies: list[str] = []
+    segments: list[_Segment] = []
+    current = _Segment("")
     buf: list[str] = []
+    pending: list[tuple[_Segment, str, bool]] = []
     quote = ""
     i, n = 0, len(command)
 
-    def substitute(body: str) -> None:
+    def substitute(body: str) -> str:
         bodies.append(body)
-        buf.append(f"KITTSUBST{len(bodies) - 1}X")
+        return f"KITTSUBST{len(bodies) - 1}X"
 
     def read_heredocs(i: int) -> int:
         """Read the pending heredoc bodies from ``i``; the index after the last."""
@@ -401,8 +465,53 @@ def _split(command: str) -> tuple[list[tuple[str, list[str]]], list[str]]:
                 if (line.lstrip("\t") if strip_tabs else line) == delimiter:
                     break
                 lines.append(line)
-            heredocs.setdefault(segment, []).append("\n".join(lines))
+            segment.heredocs.append("\n".join(lines))
         pending.clear()
+        return i
+
+    def read_redirect(i: int) -> int:
+        """Read the redirect operator at ``i`` and its target; the index after them."""
+        start = len(buf)
+        while start and buf[start - 1] in _REDIRECT_PREFIX:
+            start -= 1
+        if start == 0 or buf[start - 1][-1:].isspace():
+            del buf[start:]
+        i += 1
+        if command[i : i + 1] in (">", "|"):
+            i += 1
+        duplicate = command[i : i + 1] == "&"
+        if duplicate:
+            i += 1
+        while i < n and command[i] in " \t":
+            i += 1
+        target: list[str] = []
+        inner = ""
+        while i < n:
+            c = command[i]
+            if c == "\\" and inner != "'":
+                target.append(command[i + 1 : i + 2])
+                i += 2
+                continue
+            if inner:
+                inner = "" if c == inner else inner
+                if inner:
+                    target.append(c)
+            elif command.startswith("$(", i):
+                end = _matching_paren(command, i + 2)
+                target.append(substitute(command[i + 2 : end]))
+                i = end + 1
+                continue
+            elif c in "'\"":
+                inner = c
+            elif c.isspace() or c in ";&|()<>":
+                break
+            else:
+                target.append(c)
+            i += 1
+        word = "".join(target)
+        if not (duplicate and (word.isdigit() or word == "-")):
+            current.redirects.append(word)
+        buf.append(" ")
         return i
 
     while i < n:
@@ -419,30 +528,33 @@ def _split(command: str) -> tuple[list[tuple[str, list[str]]], list[str]]:
             not quote and c in "<>" and command[i + 1 : i + 2] == "("
         ):
             end = _matching_paren(command, i + 2)
-            substitute(command[i + 2 : end])
+            buf.append(substitute(command[i + 2 : end]))
             i = end + 1
         elif c == "`":
             end = command.find("`", i + 1)
             end = n if end == -1 else end
-            substitute(command[i + 1 : end])
+            buf.append(substitute(command[i + 1 : end]))
             i = end + 1
         elif not quote and command.startswith("<<<", i):
             buf.append("<<<")
             i += 3
         elif heredoc:
             delimiter = re.sub(r"""['"\\]""", "", heredoc.group(2))
-            pending.append((len(segments), delimiter, heredoc.group(1) == "-"))
+            pending.append((current, delimiter, heredoc.group(1) == "-"))
             buf.append(" ")
             i = heredoc.end()
         elif quote == '"' or c in "'\"":
             buf.append(c)
             quote = "" if quote == c else (quote or c)
             i += 1
+        elif c == ">":
+            i = read_redirect(i)
         elif c in ";\n()|" or (
             c == "&" and command[i + 1 : i + 2] != ">" and (not buf or buf[-1][-1:] not in "<>")
         ):
-            segments.append("".join(buf))
-            buf = []
+            current.text = "".join(buf)
+            segments.append(current)
+            current, buf = _Segment(""), []
             i += 1
             if c == "\n" and pending:
                 i = read_heredocs(i)
@@ -452,8 +564,9 @@ def _split(command: str) -> tuple[list[tuple[str, list[str]]], list[str]]:
         else:
             buf.append(c)
             i += 1
-    segments.append("".join(buf))
-    return [(s, heredocs.get(k, [])) for k, s in enumerate(segments) if s.strip()], bodies
+    current.text = "".join(buf)
+    segments.append(current)
+    return [s for s in segments if s.text.strip() or s.redirects]
 
 
 def _basename(word: str) -> str:
@@ -489,18 +602,27 @@ def _command_string(name: str, words: list[str], i: int) -> str | None:
 
 
 class _Scan:
-    """What a shell command does that the guard cares about."""
+    """What a shell command does that the guard cares about.
+
+    ``bodies`` holds every substitution cut out of the command, at any
+    depth, so a ``KITTSUBST<n>X`` placeholder means the same body
+    wherever it turns up. ``approve_variables`` names the variables
+    assigned a substitution that names ``approve-reqs.sh``.
+    """
 
     def __init__(self) -> None:
         self.approves = False
         self.writes_markdown = False
+        self.bodies: list[str] = []
+        self.approve_variables: set[str] = set()
 
 
 def _command_words(words: list[str], scan: _Scan, depth: int) -> list[str]:
     """The words from the segment's command on, past assignments and wrappers.
 
-    A ``-c`` or ``--command`` string (see :func:`_command_string`) is
-    scanned as a command of its own, and the segment ends there; under
+    A ``-c`` or ``--command`` string (see :func:`_command_string`), and
+    the words after ``eval`` or ``watch`` joined into one, are scanned
+    as a command of their own, and the segment ends there; under
     ``bash -n`` it ends with nothing run. A shell left with no script to
     run (none named, or ``-s``) reads its script from stdin and is
     itself the command.
@@ -526,6 +648,9 @@ def _command_words(words: list[str], scan: _Scan, depth: int) -> list[str]:
                 return []
             reads_stdin = reads_stdin or _shell_flag(name, option, "s")
             i += 2 if option in values else 1
+        if name in _JOINED:
+            _scan(" ".join(words[i:]), scan, depth + 1)
+            return []
         if name in _SHELLS and (reads_stdin or i == len(words)):
             return [words[start]]
         if name == "uv" and i < len(words) and words[i] == "tool":
@@ -544,24 +669,31 @@ def _option_index(words: list[str], options: tuple[str, ...]) -> int | None:
     return None
 
 
+def _approve_stamps(args: list[str]) -> bool:
+    """Whether ``approve-reqs`` run with ``args`` stamps.
+
+    ``-h``, ``--help`` and ``--dry-run`` stamp nothing when they come
+    before a bare ``--``; after it they are file names.
+    """
+    if "--" in args:
+        args = args[: args.index("--")]
+    return not _APPROVE_NO_STAMP & set(args)
+
+
 def _kitt_stamps(args: list[str]) -> bool:
     """Whether ``kitt`` run with ``args`` stamps through ``approve-reqs``.
 
     kitt's top-level options come before the subcommand: ``-w``/
     ``--workspace`` and ``--catalog`` with their values, flags, and any
-    ``--option=value``. After the subcommand, ``-h``, ``--help`` and
-    ``--dry-run`` stamp nothing when they come before a bare ``--``;
-    after it they are file names.
+    ``--option=value``. The subcommand's own options are read by
+    :func:`_approve_stamps`.
     """
     i = 0
     while i < len(args) and args[i].startswith("-"):
         i += 2 if args[i] in _KITT_VALUES else 1
     if i == len(args) or _APPROVE_NAME.fullmatch(args[i]) is None:
         return False
-    options = args[i + 1 :]
-    if "--" in options:
-        options = options[: options.index("--")]
-    return not _KITT_NO_STAMP & set(options)
+    return _approve_stamps(args[i + 1 :])
 
 
 def _scan_code(code: str, scan: _Scan) -> None:
@@ -593,22 +725,45 @@ def _copies_onto_markdown(name: str, rest: list[str]) -> bool:
     return bool(operands) and _is_markdown(operands[-1])
 
 
-def _scan_segment(
-    words: list[str], heredocs: list[str], bodies: list[str], scan: _Scan, depth: int
-) -> None:
-    for i, word in enumerate(words):
-        target = _REDIRECT.search(word)
-        if target:
-            path = target.group(1) or (words[i + 1] if i + 1 < len(words) else "")
-            if _redirect_target(path):
-                scan.writes_markdown = True
+def _find_commands(args: list[str]) -> list[list[str]]:
+    """The commands ``find`` runs: each ``-exec``-like action's words up to ``;`` or ``+``."""
+    commands: list[list[str]] = []
+    i = 0
+    while i < len(args):
+        if args[i] in _FIND_EXEC:
+            end = i + 1
+            while end < len(args) and args[end] not in (";", "+"):
+                end += 1
+            commands.append(args[i + 1 : end])
+            i = end
+        i += 1
+    return commands
+
+
+def _names_approve_script(word: str, scan: _Scan) -> bool:
+    """Whether ``word`` (or a substitution in it) names ``approve-reqs.sh``."""
+    return "approve-reqs.sh" in word or any(
+        "approve-reqs.sh" in scan.bodies[int(n)] for n in _PLACEHOLDER.findall(word)
+    )
+
+
+def _scan_segment(words: list[str], segment: _Segment, scan: _Scan, depth: int) -> None:
+    if any(_redirect_target(target) for target in segment.redirects):
+        scan.writes_markdown = True
+    for word in words:
+        if not _ASSIGNMENT.match(word):
+            break
+        variable, _, value = word.partition("=")
+        if _names_approve_script(value, scan):
+            scan.approve_variables.add(variable)
     words = _command_words(words, scan, depth)
     if not words:
         return
     first, rest = words[0], words[1:]
     name = _basename(first)
     touches_markdown = any(_is_markdown(w) for w in rest)
-    substituted = [bodies[int(n)] for n in _PLACEHOLDER.findall(first)]
+    substituted = [scan.bodies[int(n)] for n in _PLACEHOLDER.findall(first)]
+    variable = _VARIABLE.match(first)
     in_place = any(
         w == "--in-place" or w.startswith("--in-place=") or re.fullmatch(r"-[a-zA-Z]*i\S*", w)
         for w in rest
@@ -618,26 +773,28 @@ def _scan_segment(
     module_at = _option_index(rest, ("-m",)) if name.startswith("python") else None
     module = rest[module_at] if module_at is not None else ""
     script = next((w for w in rest if w == "-" or not w.startswith("-")), "-")
-    if name == "kitt":
-        kitt_args: list[str] | None = rest
-    elif module == "kitt" or module.startswith("kitt."):
-        kitt_args = rest[module_at + 1 :]
-    else:
-        kitt_args = None
     if (
         name == "approve-reqs.sh"
-        or any("approve-reqs.sh" in body for body in substituted)
-        or (substituted and rest and _APPROVE_NAME.fullmatch(rest[0]))
-        or (kitt_args is not None and _kitt_stamps(kitt_args))
+        or (substituted and _names_approve_script(first, scan))
+        or (variable is not None and variable.group(1) in scan.approve_variables)
     ):
-        scan.approves = True
+        scan.approves = scan.approves or _approve_stamps(rest)
+    elif substituted and rest and _APPROVE_NAME.fullmatch(rest[0]):
+        scan.approves = scan.approves or _approve_stamps(rest[1:])
+    elif name == "kitt":
+        scan.approves = scan.approves or _kitt_stamps(rest)
+    elif module == "kitt" or module.startswith("kitt."):
+        scan.approves = scan.approves or _kitt_stamps(rest[module_at + 1 :])
     if code_at is not None:
         _scan_code(rest[code_at], scan)
-    for heredoc in heredocs:
+    for heredoc in segment.heredocs:
         if name in _SHELLS:
             _scan(heredoc, scan, depth + 1)
         elif interpreter and code_at is None and module_at is None and script == "-":
             _scan_code(heredoc, scan)
+    if name == "find":
+        for found in _find_commands(rest):
+            _scan_segment(found, _Segment(""), scan, depth + 1)
     if (
         (name == "tee" and touches_markdown)
         or (name in ("sed", "gsed", "perl") and in_place and touches_markdown)
@@ -649,20 +806,22 @@ def _scan_segment(
 def _scan(command: str, scan: _Scan, depth: int = 0) -> None:
     if depth > _MAX_DEPTH:
         return
-    segments, bodies = _split(command)
-    try:
-        tokenized = [(shlex.split(segment), heredocs) for segment, heredocs in segments]
-    except ValueError:
-        tokenized = [(command.split(), [])]
-    for words, heredocs in tokenized:
-        _scan_segment(words, heredocs, bodies, scan, depth)
+    first_body = len(scan.bodies)
+    segments = _split(command, scan.bodies)
+    bodies = scan.bodies[first_body:]
+    for segment in segments:
+        try:
+            words = shlex.split(segment.text)
+        except ValueError:
+            words = segment.text.split()
+        _scan_segment(words, segment, scan, depth)
     for body in bodies:
         _scan(body, scan, depth + 1)
 
 
 def _verdict(scan: _Scan, command: str) -> bool:
-    """Deny an approve command, or a markdown write in a command that carries a stamp token."""
-    return scan.approves or (scan.writes_markdown and bool(_STAMP_TOKEN.search(command)))
+    """Deny an approve command, or a markdown write whose text carries an ``approved`` key line."""
+    return scan.approves or (scan.writes_markdown and bool(_SHELL_APPROVED.search(command)))
 
 
 def _shell_denied(command: str) -> bool:
@@ -680,28 +839,41 @@ _PS_WRITERS = frozenset({"set-content", "add-content", "out-file", "sc", "ac"})
 _PS_COPIERS = frozenset({"copy-item", "move-item"})
 
 
-def _powershell_segments(command: str) -> list[list[str]]:
-    """The command's segments as words, read with PowerShell's quoting.
+def _powershell_segments(command: str) -> list[tuple[list[str], list[str]]]:
+    """The command's segments as words and redirect targets, read with PowerShell's quoting.
 
     Segments break on ``;``, ``|``, ``&&``, ``||``, newlines, parentheses
     and braces outside quotes, so a ``$(...)`` subexpression or a
     ``{...}`` script block is a segment of its own. Words break on
     whitespace and lose their quotes; inside single quotes ``''`` is a
-    quote, and elsewhere a backtick escapes the next character.
+    quote, and elsewhere a backtick escapes the next character. A ``>``
+    or ``>>`` outside quotes, with any stream number or ``*`` before it,
+    makes the next word a redirect target rather than a word; ``>&1``
+    and the like merge streams and name no file.
     """
-    segments: list[list[str]] = []
+    segments: list[tuple[list[str], list[str]]] = []
     words: list[str] = []
+    redirects: list[str] = []
     word: list[str] = []
     started = False
+    redirecting = False
     quote = ""
     i, n = 0, len(command)
 
     def end_word() -> None:
-        nonlocal started
+        nonlocal started, redirecting
         if started:
-            words.append("".join(word))
+            (redirects if redirecting else words).append("".join(word))
+            redirecting = False
         word.clear()
         started = False
+
+    def end_segment() -> None:
+        nonlocal words, redirects
+        end_word()
+        if words or redirects:
+            segments.append((words, redirects))
+        words, redirects = [], []
 
     while i < n:
         c = command[i]
@@ -722,11 +894,20 @@ def _powershell_segments(command: str) -> list[list[str]]:
         elif c in "'\"":
             quote = c
             started = True
+        elif c == ">":
+            if all(ch.isdigit() or ch == "*" for ch in word):
+                word.clear()
+                started = False
+            else:
+                end_word()
+            if command.startswith(">>", i):
+                i += 1
+            if command[i + 1 : i + 2] == "&":
+                i += 2
+            else:
+                redirecting = True
         elif c in ";|\n(){}" or command.startswith("&&", i):
-            end_word()
-            if words:
-                segments.append(words)
-                words = []
+            end_segment()
             if command.startswith(("&&", "||"), i):
                 i += 1
         elif c.isspace():
@@ -735,9 +916,7 @@ def _powershell_segments(command: str) -> list[list[str]]:
             word.append(c)
             started = True
         i += 1
-    end_word()
-    if words:
-        segments.append(words)
+    end_segment()
     return segments
 
 
@@ -747,19 +926,20 @@ def _powershell_parameter(word: str, name: str) -> bool:
     return len(given) >= 4 and f"-{name}".startswith(given)
 
 
-def _scan_powershell_segment(words: list[str], scan: _Scan) -> None:
+def _scan_powershell_segment(words: list[str], redirects: list[str], scan: _Scan) -> None:
     """One PowerShell segment: the shell checks, then the writing cmdlets.
 
     The call operator ``&`` before the command is dropped (dot-sourcing
     with ``.`` is a wrapper), and the command name is compared without
     regard to case, as PowerShell does.
     """
-    if words[0].startswith("&"):
+    if words and words[0].startswith("&"):
         words = [words[0][1:], *words[1:]] if words[0] != "&" else words[1:]
+    if words:
+        words = [words[0].lower(), *words[1:]]
+    _scan_segment(words, _Segment("", redirects=redirects), scan, 0)
     if not words:
         return
-    words = [words[0].lower(), *words[1:]]
-    _scan_segment(words, [], [], scan, 0)
     name, rest = words[0], words[1:]
     touches_markdown = any(_is_markdown(w) for w in rest)
     if name in _PS_COPIERS:
@@ -783,8 +963,8 @@ def _scan_powershell_segment(words: list[str], scan: _Scan) -> None:
 
 def _powershell_denied(command: str) -> bool:
     scan = _Scan()
-    for words in _powershell_segments(command):
-        _scan_powershell_segment(words, scan)
+    for words, redirects in _powershell_segments(command):
+        _scan_powershell_segment(words, redirects, scan)
     return _verdict(scan, command)
 
 

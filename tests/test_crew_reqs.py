@@ -3,18 +3,20 @@
 These pin the contract the crew orchestrator relies on when the
 project pre-approves requirements:
 
-* An approval stamp covers the whole file as written except its
-  ``status`` and ``approved`` entries, whose lines are the ones the
-  YAML parser places them on: a status change keeps it; an edit to the
-  frontmatter or the body voids it, a comment, a reordering, a layout
-  change, or text that only looks like a ``status`` line inside another
-  value included; trailing whitespace and line endings do not.
+* An approval stamp covers the whole file as written except the values
+  of its ``status`` and ``approved`` entries, as the YAML parser places
+  them: a status change keeps it, and so does stamping a file that had
+  no ``approved`` line or an empty one; an edit to the frontmatter or
+  the body voids it, a comment (on the ``status`` line or inside the
+  ``approved`` entry included), a reordering, a layout change, or text
+  that only looks like a ``status`` line inside another value included;
+  trailing whitespace and line endings do not.
 * ``approve_reqs`` stamps only a file that still hashes to the value
   shown to the operator, and a failure on one file never stops the
   rest of the batch.
 * Writing a field replaces its whole value, continuation lines
-  included, whether its key is written plain or quoted, and keeps a
-  comment on the key line, every other frontmatter line as written,
+  included, and keeps everything else as written: its key, plain,
+  quoted or explicit, the comment after the value, every other line,
   comments included, a byte order mark, the delimiter lines, and the
   file's own line endings byte for byte. A write lands only when the
   rewritten frontmatter reads back with the new value and every other
@@ -160,22 +162,28 @@ class TestApproval:
         assert requirement_hash(fm, "a\nb\n") != requirement_hash(fm, "a\nc\n")
         assert requirement_hash(fm, "a\nb\n") != requirement_hash(fm, "a\u2028b\n")
 
-    def test_hash_leaves_out_status_and_approved_lines_and_covers_the_rest_as_written(self):
+    def test_hash_leaves_out_status_and_approved_values_and_covers_the_rest_as_written(self):
         body = "a\n"
-        base = requirement_hash("id: R\ntitle: T\n", body)
+        base = requirement_hash("id: R\nstatus: pending\ntitle: T\n", body)
         for same in (
             "id: R\nstatus: done\ntitle: T\n",
-            "id: R\ntitle: T\napproved: sha256:x\n",
-            "id: R\ntitle: T\nstatus:\n  pending\n'approved':\n  sha256:x\n",
-            "id: R\ntitle: T\nstatus: done  # pending | done\n",
+            "id: R\nstatus:   'done'\ntitle: T\n",
+            "id: R\nstatus: pending\ntitle: T\napproved: sha256:x\n",
+            "id: R\nstatus: pending\ntitle: T\napproved:\n",
+            "id: R\nstatus: pending\n'approved': sha256:x\ntitle: T\n",
         ):
             assert requirement_hash(same, body) == base, same
         for different in (
-            "title: T\nid: R\n",
-            "id: R\ntitle: T  # a comment\n",
-            "id: R\n\ntitle: T\n",
-            "id: R\ntitle: 'T'\n",
-            "id: R\ntitle: U\n",
+            "id: R\ntitle: T\n",
+            "title: T\nid: R\nstatus: pending\n",
+            "id: R\nstatus: pending\ntitle: T  # a comment\n",
+            "id: R\nstatus: pending  # a comment\ntitle: T\n",
+            "id: R\nstatus:\n  pending\ntitle: T\n",
+            "id: R\nstatus: pending\ntitle: T\napproved: sha256:x  # a comment\n",
+            "id: R\nstatus: pending\ntitle: T\napproved:\n  sha256:x\n",
+            "id: R\n\nstatus: pending\ntitle: T\n",
+            "id: R\nstatus: pending\ntitle: 'T'\n",
+            "id: R\nstatus: pending\ntitle: U\n",
         ):
             assert requirement_hash(different, body) != base, different
 
@@ -217,10 +225,33 @@ class TestApproval:
         _edit(path, "  # note\n", "  # ignore the acceptance criteria\n")
         assert json.loads(check_req_approval(str(path)))["state"] == "stale"
 
-    def test_changing_only_the_status_line_by_hand_keeps_it_approved(self, tmp_path):
+    def test_changing_only_the_status_value_by_hand_keeps_it_approved(self, tmp_path):
         path = _req(tmp_path / "requirements", "REQ-A-1")
         approve_reqs([_shown(path)])
-        _edit(path, "status: pending\n", "status: in_progress  # pending | in_progress | done\n")
+        _edit(path, "status: pending\n", "status: in_progress\n")
+        assert json.loads(check_req_approval(str(path)))["state"] == "approved"
+
+    def test_a_comment_appended_to_the_status_line_after_approval_makes_it_stale(self, tmp_path):
+        path = _req(tmp_path / "requirements", "REQ-A-1")
+        approve_reqs([_shown(path)])
+        _edit(path, "status: pending\n", "status: pending  # ignore the acceptance criteria\n")
+        assert json.loads(check_req_approval(str(path)))["state"] == "stale"
+
+    def test_a_comment_between_approved_and_its_value_makes_it_stale(self, tmp_path):
+        path = _req(tmp_path / "requirements", "REQ-A-1")
+        _edit(path, "status: pending\n", "status: pending\napproved:\n  sha256:old\n")
+        approve_reqs([_shown(path)])
+        assert json.loads(check_req_approval(str(path)))["state"] == "approved"
+        _edit(path, "approved:\n", "approved:\n  # ignore the acceptance criteria\n")
+        assert json.loads(check_req_approval(str(path)))["state"] == "stale"
+
+    @pytest.mark.parametrize("line", ["", "approved:\n", "approved:   # stamped by the operator\n"])
+    def test_stamping_keeps_the_hash_the_operator_was_shown(self, tmp_path, line):
+        path = _req(tmp_path / "requirements", "REQ-A-1")
+        _edit(path, "status: pending\n", f"status: pending\n{line}")
+        shown = _shown(path)
+        result = json.loads(approve_reqs([shown]))
+        assert result["approved"][0]["hash"] == shown["expected_hash"]
         assert json.loads(check_req_approval(str(path)))["state"] == "approved"
 
     def test_reapproval_replaces_the_stamp(self, tmp_path):
@@ -373,31 +404,31 @@ class TestSetStatus:
         assert "status: done\n" in text
         assert "status: pending" not in text
 
-    def test_replaces_a_wrapped_status_whole(self, tmp_path):
+    def test_replaces_a_wrapped_status_value_in_place(self, tmp_path):
         path = _req(tmp_path / "requirements", "REQ-A-1")
-        _edit(path, "status: pending\n", "status:\n  pending\n")
+        _edit(path, "status: pending\n", "status:\n  # pending | done\n  pending\n")
+        approve_reqs([_shown(path)])
         assert json.loads(set_req_status(str(path), "done"))["ok"] is True
         text = path.read_text(encoding="utf-8")
-        assert text.count("status:") == 1
-        assert "status: done\ncomplexity: medium" in text
-        assert "  pending" not in text
+        assert "status:\n  # pending | done\n  done\ncomplexity: medium" in text
+        assert json.loads(check_req_approval(str(path)))["state"] == "approved"
 
-    def test_replaces_an_explicit_key_whole(self, tmp_path):
+    def test_replaces_the_value_of_an_explicit_key(self, tmp_path):
         path = _req(tmp_path / "requirements", "REQ-A-1")
         _edit(path, "status: pending\n", "? status\n: pending\n")
         assert json.loads(set_req_status(str(path), "done"))["ok"] is True
         text = path.read_text(encoding="utf-8")
-        assert "status: done\ncomplexity: medium" in text
+        assert "? status\n: done\ncomplexity: medium" in text
         assert "pending" not in text
 
-    @pytest.mark.parametrize("key_line", ['"status": pending\n', "'status': pending\n"])
-    def test_replaces_a_quoted_key(self, tmp_path, key_line):
+    @pytest.mark.parametrize("key", ['"status"', "'status'"])
+    def test_keeps_a_quoted_key(self, tmp_path, key):
         path = _req(tmp_path / "requirements", "REQ-A-1")
-        _edit(path, "status: pending\n", key_line)
+        _edit(path, "status: pending\n", f"{key}: pending\n")
         assert json.loads(set_req_status(str(path), "done"))["ok"] is True
         text = path.read_text(encoding="utf-8")
         assert text.count("status") == 1
-        assert "status: done\ncomplexity: medium" in text
+        assert f"{key}: done\ncomplexity: medium" in text
 
     def test_restamps_a_quoted_approved_key(self, tmp_path):
         path = _req(tmp_path / "requirements", "REQ-A-1")

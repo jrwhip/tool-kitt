@@ -7,10 +7,10 @@ batch of requirements ahead of time, and a run proceeds on any
 requirement whose approval still matches what the operator read. These
 functions keep that check deterministic:
 
-* :func:`requirement_hash` covers the whole file as written except its
-  ``status`` and ``approved`` lines: frontmatter comments, key order and
-  layout included. A status change or a re-stamp never voids an
-  approval; any other edit does.
+* :func:`requirement_hash` covers the whole file as written except the
+  values of ``status`` and ``approved``: their keys, frontmatter
+  comments, key order and layout included. A status change or a
+  re-stamp never voids an approval; any other edit does.
 * :func:`check_req_approval` reports whether one requirement's stamp
   is ``approved``, ``stale`` (edited since), or ``missing``, and the
   requirement's current hash.
@@ -41,18 +41,18 @@ functions keep that check deterministic:
   which is what lets ``autorun.sh`` run the next session.
 
 Both requirement writers rewrite the value of one top-level frontmatter
-field and keep everything else as written: a comment after the field's
+field and keep everything else as written: the key, a comment after the
 value, every other line, the delimiter lines, a leading byte order mark,
-and the file's own line endings byte for byte. They find the field's
-lines from the parsed YAML, exactly as :func:`requirement_hash` finds
-the lines it leaves out, so what a writer replaces is what the hash
-ignores. They parse the text they built before writing it: the file is
-written only when the field reads back as the value just set and every
-other field and the body read back unchanged, and only when the file on
-disk is still the one they read. A field the writers cannot replace on
-its own lines (flow-style frontmatter, a duplicated key), a file changed
-while being updated, and a write the filesystem refuses are reported
-and the file left as it was.
+and the file's own line endings byte for byte. They find the value from
+the parsed YAML, exactly as :func:`requirement_hash` finds the values it
+leaves out, so what a writer replaces is what the hash ignores. They
+parse the text they built before writing it: the file is written only
+when the field reads back as the value just set and every other field
+and the body read back unchanged, and only when the file on disk is
+still the one they read. A field the writers cannot rewrite on its own
+(flow-style frontmatter, a duplicated key), a file changed while being
+updated, and a write the filesystem refuses are reported and the file
+left as it was.
 
 Only local requirement files carry frontmatter. With
 ``requirements.source: jira`` there is nothing to stamp; the REQ
@@ -98,29 +98,53 @@ def _normalized(text: str) -> str:
     return "\n".join(line.rstrip(" \t") for line in text.replace("\r\n", "\n").split("\n"))
 
 
+# What an unhashed value hashes as, and an ``approved`` entry that is
+# nothing but its key and that value on one line.
+_VALUE_PLACEHOLDER = "<value>"
+_BARE_APPROVED = re.compile(r"""[ \t]*(["']?)approved\1[ \t]*: <value>""")
+
+
 def requirement_hash(frontmatter_text: str, body: str) -> str:
     """The approval hash of a requirement.
 
-    Covers the whole file as written except its ``status`` and
-    ``approved`` lines: the frontmatter text, comments, key order and
-    layout included, less the lines of every top-level ``status`` and
-    ``approved`` entry as the YAML parser reads them (see
-    :func:`_fields`), plus the body. Line endings count as ``\\n``, and
-    trailing spaces and tabs on a line and blank lines at either end of
-    the body are ignored, so re-saving the file in another editor does
-    not void an approval. Every other change does.
+    Covers the whole file as written except the values of ``status``
+    and ``approved``. Each top-level ``status`` and ``approved`` entry
+    the YAML parser reads (see :func:`_fields`) keeps its key, its
+    comments and every line it spans; only its value is replaced by a
+    fixed placeholder, an empty value included. An ``approved`` entry
+    that is nothing but the key and its value on one line, with no
+    comment, is left out altogether, so a file with no ``approved``
+    line hashes the same as the file once stamped: stamping appends
+    exactly such a line. The rest of the frontmatter, comments, key
+    order and layout included, and the body are hashed as written. Line
+    endings count as ``\\n``, and trailing spaces and tabs on a line and
+    blank lines at either end of the body are ignored, so re-saving the
+    file in another editor does not void an approval. Every other
+    change does.
 
     Raises ``yaml.YAMLError`` or ``ValueError`` when the frontmatter is
     not a YAML mapping.
     """
-    lines = frontmatter_text.splitlines(keepends=True)
-    cut = {
-        line
-        for field in _fields(frontmatter_text)
-        if field.key in UNHASHED_FIELDS
-        for line in range(field.start, field.end)
-    }
-    frontmatter = _normalized("".join(line for i, line in enumerate(lines) if i not in cut))
+    line_starts = [0]
+    for line in frontmatter_text.splitlines(keepends=True):
+        line_starts.append(line_starts[-1] + len(line))
+    pieces: list[str] = []
+    position = 0
+    for field in _fields(frontmatter_text):
+        if field.key not in UNHASHED_FIELDS:
+            continue
+        start, end = field.value_span
+        first, last = line_starts[field.start], line_starts[field.end]
+        entry = frontmatter_text[first:start] + field.replacement(_VALUE_PLACEHOLDER)
+        entry += frontmatter_text[end:last]
+        if field.key == "approved" and _BARE_APPROVED.fullmatch(entry.rstrip()):
+            start, end, replacement = first, last, ""
+        else:
+            replacement = field.replacement(_VALUE_PLACEHOLDER)
+        pieces += [frontmatter_text[position:start], replacement]
+        position = end
+    pieces.append(frontmatter_text[position:])
+    frontmatter = _normalized("".join(pieces))
     body_text = _normalized(body).strip("\n")
     payload = f"{frontmatter}\n---\n{body_text}"
     return HASH_PREFIX + hashlib.sha256(payload.encode("utf-8")).hexdigest()
@@ -213,13 +237,22 @@ class _Field:
 
     ``start`` is the key's line and ``end`` the line after the value's
     last (both 0-based, ``[start, end)``), as the YAML parser places
-    them. ``value_end`` is the value's end as ``(line, column)``.
+    them. ``value_span`` is the value's text as character offsets
+    ``[start, end)`` into the frontmatter, without the line break or
+    blank space after it. ``inline`` says the value starts on the key's
+    line; its span then begins right after the colon, taking the blank
+    space before the value with it.
     """
 
     key: str
     start: int
     end: int
-    value_end: tuple[int, int]
+    value_span: tuple[int, int]
+    inline: bool
+
+    def replacement(self, value: str) -> str:
+        """The text that puts ``value`` in place of the value span."""
+        return f" {value}" if self.inline else value
 
 
 def _fields(frontmatter_text: str) -> list[_Field]:
@@ -239,33 +272,36 @@ def _fields(frontmatter_text: str) -> list[_Field]:
     root = yaml.compose(frontmatter_text, Loader=yaml.SafeLoader)
     if not isinstance(root, yaml.MappingNode):
         raise ValueError("frontmatter is not a mapping")
-    spans: list[tuple[Any, int, int, tuple[int, int]]] = []
+    spans: list[tuple[Any, int, int, tuple[int, int], bool]] = []
     for key, value in root.value:
         start = key.start_mark.line
         end_line, end_column = value.end_mark.line, value.end_mark.column
         end = end_line if end_column == 0 and end_line > start else end_line + 1
-        spans.append((key, start, end, (end_line, end_column)))
+        value_start, value_end = value.start_mark.index, value.end_mark.index
+        while value_end > value_start and frontmatter_text[value_end - 1] in " \t\r\n":
+            value_end -= 1
+        before = frontmatter_text[:value_start].rstrip(" \t")
+        inline = before.endswith(":")
+        if inline:
+            value_start = len(before)
+        spans.append((key, start, end, (value_start, value_end), inline))
     return [
-        _Field(key.value, start, end, value_end)
-        for i, (key, start, end, value_end) in enumerate(spans)
+        _Field(key.value, start, end, value_span, inline)
+        for i, (key, start, end, value_span, inline) in enumerate(spans)
         if isinstance(key, yaml.ScalarNode)
-        and not any(s < end and start < e for j, (_, s, e, _) in enumerate(spans) if j != i)
+        and not any(s < end and start < e for j, (_, s, e, _, _) in enumerate(spans) if j != i)
     ]
 
 
-# A comment after a value: whitespace, then ``#`` to the end of the line.
-_TRAILING_COMMENT = re.compile(r"[ \t]+#[^\r\n]*")
-
-
 def _set_field(frontmatter_text: str, key: str, value: str, newline: str) -> tuple[str, bool]:
-    """Set one top-level frontmatter field, keeping every other line as written.
+    """Set one top-level frontmatter field, keeping everything but its value as written.
 
-    The field's lines (see :func:`_fields`) become the single
-    ``key: value`` line, keeping a comment that followed the old value
-    on its last line (``status: done  # pending | done``). A field the
-    frontmatter does not hold is appended. Returns the new text and
-    whether the field's lines were replaced; a key that appears more
-    than once is not replaced, and the text comes back unchanged.
+    The field's value (see :func:`_fields`) becomes ``value``; the key,
+    a comment after the old value (``status: done  # pending | done``)
+    and every other line stay as they were. A field the frontmatter
+    does not hold is appended as a ``key: value`` line. Returns the new
+    text and whether the field's value was replaced; a key that appears
+    more than once is not replaced, and the text comes back unchanged.
     """
     matches = [f for f in _fields(frontmatter_text) if f.key == key]
     if not matches:
@@ -275,14 +311,8 @@ def _set_field(frontmatter_text: str, key: str, value: str, newline: str) -> tup
     if len(matches) > 1:
         return frontmatter_text, False
     field = matches[0]
-    lines = frontmatter_text.splitlines(keepends=True)
-    end_line, end_column = field.value_end
-    comment = ""
-    if end_line < field.end:
-        match = _TRAILING_COMMENT.match(lines[end_line], end_column)
-        comment = match.group(0) if match else ""
-    replacement = f"{key}: {value}{comment}{newline}"
-    return "".join(lines[: field.start]) + replacement + "".join(lines[field.end :]), True
+    start, end = field.value_span
+    return frontmatter_text[:start] + field.replacement(value) + frontmatter_text[end:], True
 
 
 def _write_field(path: Path, req: _Req, key: str, value: str) -> str | None:
@@ -293,8 +323,8 @@ def _write_field(path: Path, req: _Req, key: str, value: str) -> str | None:
     disk; those bytes are decoded and parsed again before the write.
     They land only when the field reads back as ``value`` and every
     other field and the body read back as they were. A field the
-    frontmatter already has must be rewritten in place: when its lines
-    were not replaced (a duplicated key, a key sharing a line with
+    frontmatter already has must be rewritten in place: when its value
+    was not replaced (a duplicated key, a key sharing a line with
     another, a value the frontmatter holds only through a ``<<`` merge),
     an appended line would sit beside the original, so the rewrite is
     refused. Just before writing, the file is read again,
@@ -429,7 +459,7 @@ def set_req_status(req_path: str, status: str) -> str:
     """Record a requirement's ``status:`` in its frontmatter.
 
     The approval stamp is unaffected, because the hash leaves out the
-    ``status`` lines.
+    ``status`` value.
 
     Args:
         req_path: Absolute path of a local requirement file.
