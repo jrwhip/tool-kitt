@@ -162,3 +162,36 @@ class TestEnsureGitignored:
 
         assert (tmp_path / ".gitignore").read_text(encoding="utf-8") == first
         assert first.count(".kitt/crew-stop.json") == 1
+
+    def test_a_section_without_its_footer_gets_the_entry_after_its_last_line(
+        self, tmp_path: Path
+    ):
+        (tmp_path / ".gitignore").write_text(
+            f"build/\n\n# KITT (do not edit between markers)\n{EMBEDDINGS_SIDECAR_FILENAME}\n"
+            "\nnode_modules/\n",
+            encoding="utf-8",
+        )
+
+        ensure_gitignored(tmp_path, ".kitt/crew-stop.json")
+
+        text = (tmp_path / ".gitignore").read_text(encoding="utf-8")
+        assert text == (
+            f"build/\n\n# KITT (do not edit between markers)\n{EMBEDDINGS_SIDECAR_FILENAME}\n"
+            ".kitt/crew-stop.json\n\nnode_modules/\n"
+        )
+
+    def test_a_footerless_section_at_the_end_without_a_newline_gets_the_entry(
+        self, tmp_path: Path
+    ):
+        (tmp_path / ".gitignore").write_text(
+            f"# KITT (do not edit between markers)\n{EMBEDDINGS_SIDECAR_FILENAME}",
+            encoding="utf-8",
+        )
+
+        ensure_gitignored(tmp_path, ".kitt/crew-stop.json")
+
+        text = (tmp_path / ".gitignore").read_text(encoding="utf-8")
+        assert text == (
+            f"# KITT (do not edit between markers)\n{EMBEDDINGS_SIDECAR_FILENAME}\n"
+            ".kitt/crew-stop.json\n"
+        )

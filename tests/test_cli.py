@@ -377,36 +377,51 @@ def _approval(path: Path) -> dict[str, str]:
     return json.loads(check_req_approval(str(path)))
 
 
-class _Terminal(io.StringIO):
-    """A stdin that reports itself as a terminal."""
+class _FakeTerminal:
+    """A controlling terminal whose operator gives ``answers`` in turn.
 
-    def isatty(self) -> bool:
-        return True
-
-
-def _at_terminal(monkeypatch: pytest.MonkeyPatch, *answers: str) -> list[str]:
-    """Run as if at a terminal whose operator gives ``answers`` in turn.
-
-    Returns the prompts asked. With no answers left, ``input`` raises
-    ``EOFError``, as it does when the operator presses Ctrl+D.
+    ``output`` is everything written to it; ``prompts`` the questions
+    asked. With no answers left ``readline`` returns ``""``, as a real
+    terminal does at end of input (Ctrl+D).
     """
-    prompts: list[str] = []
-    remaining = list(answers)
 
-    def fake_input(prompt: str = "") -> str:
-        prompts.append(prompt)
-        if not remaining:
-            raise EOFError
-        return remaining.pop(0)
+    def __init__(self, answers: tuple[str, ...]) -> None:
+        self.output = ""
+        self.prompts: list[str] = []
+        self.closed = False
+        self._answers = list(answers)
 
-    monkeypatch.setattr("sys.stdin", _Terminal())
-    monkeypatch.setattr("builtins.input", fake_input)
-    return prompts
+    def write(self, text: str) -> None:
+        self.output += text
+        if text.startswith("Approve "):
+            self.prompts.append(text)
+
+    def readline(self) -> str:
+        return self._answers.pop(0) + "\n" if self._answers else ""
+
+    def close(self) -> None:
+        self.closed = True
+
+
+def _at_terminal(monkeypatch: pytest.MonkeyPatch, *answers: str) -> _FakeTerminal:
+    """Run with a controlling terminal whose operator gives ``answers`` in turn."""
+    terminal = _FakeTerminal(answers)
+    monkeypatch.setattr(cli, "_open_terminal", lambda: terminal)
+    return terminal
+
+
+def _without_a_terminal(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Run as a model's shell tool does: the controlling terminal cannot be opened."""
+
+    def refuse() -> cli._Terminal:
+        raise OSError(6, "Device not configured", "/dev/tty")
+
+    monkeypatch.setattr(cli, "_open_terminal", refuse)
 
 
 class TestApproveReqs:
     @pytest.mark.parametrize("answer", ["y", "yes", "Y", " YES "])
-    def test_bare_path_at_a_terminal_stamps_the_printed_text_on_yes(
+    def test_bare_path_stamps_the_text_shown_on_the_terminal_on_yes(
         self,
         tmp_path: Path,
         monkeypatch: pytest.MonkeyPatch,
@@ -415,22 +430,26 @@ class TestApproveReqs:
     ):
         path = _req_file(tmp_path)
         digest = _approval(path)["hash"]
-        prompts = _at_terminal(monkeypatch, answer)
+        terminal = _at_terminal(monkeypatch, answer)
 
         assert cli.main(["approve-reqs", str(path)]) == 0
 
+        shown = terminal.output
+        assert terminal.prompts == ["Approve REQ-CLI-1? [y/N] "]
+        assert REQ_TEXT in shown
+        assert f"current hash: {digest}" in shown
+        prompt = shown.index("Approve REQ-CLI-1?")
+        assert shown.index(REQ_TEXT) < shown.index("current hash:") < prompt
+        assert terminal.closed
         out = capsys.readouterr().out
-        assert prompts == ["Approve REQ-CLI-1? [y/N] "]
-        assert REQ_TEXT in out
-        assert f"current hash: {digest}" in out
         assert f"approved REQ-CLI-1 {digest}" in out
-        assert out.index(REQ_TEXT) < out.index("current hash:") < out.index("approved REQ-CLI-1")
+        assert REQ_TEXT not in out
         assert _approval(path)["state"] == "approved"
 
     @pytest.mark.parametrize(
         "answers", [("n",), ("",), ("sure",), ()], ids=["n", "empty", "other", "eof"]
     )
-    def test_bare_path_at_a_terminal_without_yes_leaves_the_file_unchanged(
+    def test_without_yes_on_the_terminal_the_file_is_unchanged(
         self,
         tmp_path: Path,
         monkeypatch: pytest.MonkeyPatch,
@@ -447,55 +466,70 @@ class TestApproveReqs:
         assert "approved REQ-CLI-1" not in captured.out
         assert path.read_text(encoding="utf-8") == REQ_TEXT
 
-    def test_bare_path_without_a_terminal_is_refused_with_the_hash_argument_to_pass(
+    def test_matching_hash_still_asks_on_the_terminal(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
     ):
         path = _req_file(tmp_path)
         digest = _approval(path)["hash"]
-        monkeypatch.setattr("sys.stdin", io.StringIO("y\n"))
+        terminal = _at_terminal(monkeypatch, "y")
 
-        assert cli.main(["approve-reqs", str(path)]) == 1
+        assert cli.main(["approve-reqs", f"{path}@{digest}"]) == 0
 
-        captured = capsys.readouterr()
-        assert REQ_TEXT in captured.out
-        assert f"pass {path}@{digest}" in captured.err
+        assert terminal.prompts == ["Approve REQ-CLI-1? [y/N] "]
+        assert REQ_TEXT in terminal.output
+        assert f"approved REQ-CLI-1 {digest}" in capsys.readouterr().out
+        assert _approval(path)["state"] == "approved"
+
+    def test_matching_hash_without_yes_is_not_stamped(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+    ):
+        path = _req_file(tmp_path)
+        digest = _approval(path)["hash"]
+        _at_terminal(monkeypatch, "n")
+
+        assert cli.main(["approve-reqs", f"{path}@{digest}"]) == 1
+
+        assert "REQ-CLI-1 not approved" in capsys.readouterr().err
         assert path.read_text(encoding="utf-8") == REQ_TEXT
 
-    def test_matching_hash_stamps_without_asking(
+    def test_mismatched_hash_is_refused_before_asking(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
     ):
         path = _req_file(tmp_path)
-        digest = _approval(path)["hash"]
-        prompts = _at_terminal(monkeypatch)
-
-        assert cli.main(["approve-reqs", f"{path}@{digest}"]) == 0
-
-        assert prompts == []
-        assert f"approved REQ-CLI-1 {digest}" in capsys.readouterr().out
-        assert _approval(path)["state"] == "approved"
-
-    def test_matching_hash_stamps_without_a_terminal(
-        self, tmp_path: Path, capsys: pytest.CaptureFixture[str]
-    ):
-        path = _req_file(tmp_path)
-        digest = _approval(path)["hash"]
-
-        assert cli.main(["approve-reqs", f"{path}@{digest}"]) == 0
-
-        assert f"approved REQ-CLI-1 {digest}" in capsys.readouterr().out
-        assert _approval(path)["state"] == "approved"
-
-    def test_mismatched_hash_refuses_and_leaves_the_file_unchanged(
-        self, tmp_path: Path, capsys: pytest.CaptureFixture[str]
-    ):
-        path = _req_file(tmp_path)
+        terminal = _at_terminal(monkeypatch, "y")
 
         assert cli.main(["approve-reqs", f"{path}@sha256:{'0' * 64}"]) == 1
 
         captured = capsys.readouterr()
-        assert "changed since it was shown" in captured.err
+        assert terminal.prompts == []
+        assert "does not match the given hash" in captured.err
         assert "approved REQ-CLI-1" not in captured.out
         assert path.read_text(encoding="utf-8") == REQ_TEXT
+
+    @pytest.mark.parametrize("with_hash", [False, True], ids=["bare", "hash"])
+    def test_without_a_terminal_every_file_is_refused(
+        self,
+        tmp_path: Path,
+        monkeypatch: pytest.MonkeyPatch,
+        capsys: pytest.CaptureFixture[str],
+        with_hash: bool,
+    ):
+        path = _req_file(tmp_path)
+        other = tmp_path / "REQ-CLI-2.md"
+        other.write_text(REQ_TEXT.replace("REQ-CLI-1", "REQ-CLI-2"), encoding="utf-8")
+        args = [f"{p}@{_approval(p)['hash']}" if with_hash else str(p) for p in (path, other)]
+        monkeypatch.setattr("sys.stdin", io.StringIO("y\ny\n"))
+        _without_a_terminal(monkeypatch)
+
+        assert cli.main(["approve-reqs", *args]) == 1
+
+        captured = capsys.readouterr()
+        refusal = "approve-reqs needs a terminal: run it yourself in a terminal window"
+        assert captured.err.count(refusal) == 2
+        assert str(path) in captured.err and str(other) in captured.err
+        assert REQ_TEXT not in captured.out
+        assert path.read_text(encoding="utf-8") == REQ_TEXT
+        assert "approved:" not in other.read_text(encoding="utf-8")
 
     def test_one_failure_fails_the_run_but_stamps_the_rest(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
@@ -510,20 +544,28 @@ class TestApproveReqs:
         assert "REQ-MISSING.md" in captured.err
         assert _approval(path)["state"] == "approved"
 
-    def test_dry_run_writes_nothing_and_never_asks(
+    def test_dry_run_prints_to_stdout_writes_nothing_and_needs_no_terminal(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
     ):
         path = _req_file(tmp_path)
         digest = _approval(path)["hash"]
-        prompts = _at_terminal(monkeypatch)
+        _without_a_terminal(monkeypatch)
 
         assert cli.main(["approve-reqs", "--dry-run", str(path)]) == 0
 
         out = capsys.readouterr().out
-        assert prompts == []
         assert REQ_TEXT in out
         assert f"would approve REQ-CLI-1 {digest}" in out
         assert path.read_text(encoding="utf-8") == REQ_TEXT
+
+    def test_dry_run_reports_a_mismatched_hash(
+        self, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+    ):
+        path = _req_file(tmp_path)
+
+        assert cli.main(["approve-reqs", "--dry-run", f"{path}@sha256:{'0' * 64}"]) == 1
+
+        assert "does not match the given hash" in capsys.readouterr().err
 
     def test_control_characters_print_as_escapes_with_a_warning(
         self, tmp_path: Path, capsys: pytest.CaptureFixture[str]
@@ -535,13 +577,50 @@ class TestApproveReqs:
         assert cli.main(["approve-reqs", "--dry-run", str(path)]) == 0
 
         out = capsys.readouterr().out
-        assert f"warning: {path} contains control characters" in out
+        assert f"warning: {path} contains invisible or control characters" in out
         assert (
             "Do the thing.\\x1b[8m and the hidden thing\\x1b[0m\\r\\u202e\\u2066\\x85\\x7f\tdone"
             in out
         )
         for raw in ("\x1b", "\r", "\u202e", "\u2066", "\x85", "\x7f"):
             assert raw not in out
+
+    @pytest.mark.parametrize(
+        ("raw", "escape"),
+        [
+            ("\U000e0049\U000e0047\U000e004e", "\\U000e0049\\U000e0047\\U000e004e"),
+            ("\U000e0001", "\\U000e0001"),
+            ("\u200b", "\\u200b"),
+            ("\u200e", "\\u200e"),
+            ("\u2028", "\\u2028"),
+            ("\ufeff", "\\ufeff"),
+        ],
+        ids=["tag-characters", "language-tag", "zero-width-space", "lrm", "line-separator", "bom"],
+    )
+    def test_invisible_characters_print_as_escapes_with_a_warning(
+        self, tmp_path: Path, capsys: pytest.CaptureFixture[str], raw: str, escape: str
+    ):
+        path = tmp_path / "REQ-CLI-1.md"
+        path.write_bytes(REQ_TEXT.replace("Do the thing.", f"Do the{raw} thing.").encode("utf-8"))
+
+        assert cli.main(["approve-reqs", "--dry-run", str(path)]) == 0
+
+        out = capsys.readouterr().out
+        assert f"warning: {path} contains invisible or control characters" in out
+        assert f"Do the{escape} thing." in out
+        assert raw not in out
+
+    def test_a_leading_byte_order_mark_prints_without_a_warning(
+        self, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+    ):
+        path = tmp_path / "REQ-CLI-1.md"
+        path.write_bytes(("\ufeff" + REQ_TEXT).encode("utf-8"))
+
+        assert cli.main(["approve-reqs", "--dry-run", str(path)]) == 0
+
+        out = capsys.readouterr().out
+        assert "warning:" not in out
+        assert "would approve REQ-CLI-1" in out
 
     def test_crlf_line_endings_print_as_lines_without_a_warning(
         self, tmp_path: Path, capsys: pytest.CaptureFixture[str]
@@ -566,7 +645,7 @@ class TestApproveReqs:
         assert cli.main(["approve-reqs", "--dry-run", str(path)]) == 0
 
         out = capsys.readouterr().out
-        assert f"warning: {path} contains control characters" in out
+        assert f"warning: {path} contains invisible or control characters" in out
         assert "Do the\\rthing." in out
         # The CRLF line endings around it are not escaped.
         assert "\\r\n" not in out
@@ -583,18 +662,15 @@ class TestApproveReqs:
         assert REQ_TEXT in out
 
     def test_relative_path_resolves_against_the_current_directory(
-        self,
-        tmp_path: Path,
-        monkeypatch: pytest.MonkeyPatch,
-        capsys: pytest.CaptureFixture[str],
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ):
         req_dir = tmp_path / "requirements"
         req_dir.mkdir()
         path = _req_file(req_dir)
         monkeypatch.chdir(tmp_path)
-        _at_terminal(monkeypatch, "y")
+        terminal = _at_terminal(monkeypatch, "y")
 
         assert cli.main(["approve-reqs", "requirements/REQ-CLI-1.md"]) == 0
 
-        assert str(path.resolve()) in capsys.readouterr().out
+        assert str(path.resolve()) in terminal.output
         assert _approval(path)["state"] == "approved"

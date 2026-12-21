@@ -30,7 +30,9 @@ from __future__ import annotations
 import argparse
 import logging
 import sys
+from collections.abc import Callable
 from pathlib import Path
+from typing import TextIO
 
 from . import __version__
 from .product import CLI_PROG, HOME_DIRNAME, LOGGER_NAME, PRODUCT_TITLE
@@ -228,15 +230,17 @@ def build_parser() -> argparse.ArgumentParser:
         parents=[common],
         help="Show requirement files and record the operator's approval of each",
         description=(
-            "Print each requirement file and its current hash, then stamp "
-            "`approved: sha256:<hex>` into its frontmatter. Control "
-            "characters other than newline and tab are printed as visible "
-            "escapes, with a warning naming the file. PATH@HASH stamps only "
-            "if the file still hashes to HASH, without asking. A bare PATH "
-            "asks `Approve <id>? [y/N]` and stamps the printed text only on "
-            "y or yes; when stdin is not a terminal a bare PATH is refused, "
-            "and the file is approved by passing PATH@HASH with the hash "
-            "printed. Exits non-zero if any file was not approved."
+            "Print each requirement file and its current hash on the "
+            "controlling terminal, ask `Approve <id>? [y/N]` there, and on "
+            "y or yes stamp `approved: sha256:<hex>` into its frontmatter. "
+            "Every file is confirmed on the terminal, given as PATH or as "
+            "PATH@HASH; PATH@HASH is refused without asking when the file no "
+            "longer hashes to HASH. Invisible and control characters other "
+            "than newline and tab are printed as visible escapes, with a "
+            "warning naming the file. Run it yourself in a terminal window: "
+            "with no terminal to open (a model's shell tool, a CI job) every "
+            "file is refused. On Windows it needs a console. Exits non-zero "
+            "if any file was not approved."
         ),
     )
     approve_parser.add_argument(
@@ -248,7 +252,7 @@ def build_parser() -> argparse.ArgumentParser:
     approve_parser.add_argument(
         "--dry-run",
         action="store_true",
-        help="Print and report without stamping any file",
+        help="Print to stdout and report without stamping any file; needs no terminal",
     )
 
     return parser
@@ -336,133 +340,187 @@ def _split_req_arg(arg: str) -> tuple[Path, str | None]:
     return Path(raw).expanduser().resolve(), expected
 
 
-# Bidirectional embeddings, overrides, and isolates: they reorder how the
-# text around them displays, so the printed text could read differently
-# from the bytes being stamped.
-_BIDI_CONTROLS = frozenset(chr(c) for c in (*range(0x202A, 0x202F), *range(0x2066, 0x206A)))
+# Characters that do not show as themselves: controls (Cc), format
+# characters such as zero-width spaces, bidi controls and tag characters
+# (Cf), line and paragraph separators (Zl, Zp), private-use (Co) and
+# unassigned (Cn) code points. Any of them could make the printed text
+# read differently from the bytes being stamped.
+_INVISIBLE_CATEGORIES = frozenset({"Cc", "Cf", "Zl", "Zp", "Co", "Cn"})
 
 
-def _escape_control(char: str) -> str:
-    """``char`` as a visible escape: ``\\r``, ``\\x1b``, ``\\u202e``."""
+def _escape_char(char: str) -> str:
+    """``char`` as a visible escape: ``\\r``, ``\\x1b``, ``\\u202e``, ``\\U000e0041``."""
     if char == "\r":
         return "\\r"
     code = ord(char)
-    return f"\\x{code:02x}" if code <= 0xFF else f"\\u{code:04x}"
+    if code <= 0xFF:
+        return f"\\x{code:02x}"
+    return f"\\u{code:04x}" if code <= 0xFFFF else f"\\U{code:08x}"
 
 
 def _visible_text(text: str) -> tuple[str, bool]:
-    """``text`` with every control character but newline and tab escaped.
+    """``text`` with every character that does not show as itself escaped.
 
-    Covers the C0 and C1 controls, DEL, and the Unicode bidi controls. A
-    ``\\r`` directly before a ``\\n`` is a CRLF line ending and is kept as
-    written; a lone ``\\r`` is escaped. Returns the printable text and
-    whether anything was escaped.
+    That is every character in :data:`_INVISIBLE_CATEGORIES` but newline
+    and tab. A ``\\r`` directly before a ``\\n`` is a CRLF line ending and
+    is kept as written, and so is a byte order mark that starts the
+    text; a lone ``\\r`` and a byte order mark anywhere else are escaped.
+    Returns the printable text and whether anything was escaped.
     """
+    import unicodedata
+
     out: list[str] = []
     found = False
     for i, char in enumerate(text):
-        code = ord(char)
-        line_ending = char == "\r" and text[i + 1 : i + 2] == "\n"
-        if (
-            char not in "\n\t"
-            and not line_ending
-            and (code < 0x20 or 0x7F <= code <= 0x9F or char in _BIDI_CONTROLS)
-        ):
-            out.append(_escape_control(char))
+        kept = (
+            char in "\n\t"
+            or (char == "\r" and text[i + 1 : i + 2] == "\n")
+            or (char == "\ufeff" and i == 0)
+        )
+        if not kept and unicodedata.category(char) in _INVISIBLE_CATEGORIES:
+            out.append(_escape_char(char))
             found = True
         else:
             out.append(char)
     return "".join(out), found
 
 
-def _confirm(req_id: str) -> bool:
-    """Ask the operator at the terminal whether to approve ``req_id``."""
+NO_TERMINAL = "approve-reqs needs a terminal: run it yourself in a terminal window"
+
+
+class _Terminal:
+    """The controlling terminal, opened for the operator's confirmation."""
+
+    def __init__(self, reader: TextIO, writer: TextIO) -> None:
+        self._reader = reader
+        self._writer = writer
+
+    def write(self, text: str) -> None:
+        self._writer.write(text)
+        self._writer.flush()
+
+    def readline(self) -> str:
+        return self._reader.readline()
+
+    def close(self) -> None:
+        self._reader.close()
+        self._writer.close()
+
+
+def _open_terminal() -> _Terminal:
+    """Open the controlling terminal, or raise :class:`OSError` when there is none.
+
+    ``/dev/tty`` on POSIX, the console (``CONIN$``, ``CONOUT$``) on
+    Windows. This is the terminal of the person who ran the command,
+    whatever stdin and stdout are connected to; a process without one
+    (a model's shell tool, a CI job) cannot open it.
+    """
+    if sys.platform == "win32":
+        names = ("CONIN$", "CONOUT$")
+    else:
+        names = ("/dev/tty", "/dev/tty")
+    reader = open(names[0], encoding="utf-8", errors="replace")  # noqa: SIM115
     try:
-        answer = input(f"Approve {req_id}? [y/N] ")
-    except EOFError:
-        return False
-    return answer.strip().lower() in ("y", "yes")
+        writer = open(names[1], "w", encoding="utf-8", errors="replace")  # noqa: SIM115
+    except OSError:
+        reader.close()
+        raise
+    return _Terminal(reader, writer)
+
+
+def _show_req(write: Callable[[str], object], path: Path, text: str, current: str) -> None:
+    """Write the requirement file as visible text, then its current hash."""
+    shown, escaped = _visible_text(text)
+    write(f"==> {path}\n")
+    if escaped:
+        write(
+            f"warning: {path} contains invisible or control characters, shown below "
+            "as escapes such as \\r, \\x1b and \\u200b; the file holds the raw characters\n"
+        )
+    write(shown if shown.endswith("\n") else shown + "\n")
+    write(f"current hash: {current}\n\n")
 
 
 def _run_approve_reqs(args: argparse.Namespace) -> int:
-    """Show each requirement in full, then stamp the text that was shown.
+    """Show each requirement in full on the terminal, then stamp what the operator confirmed.
 
-    The hash printed is computed from the same read of the file as the
-    text printed, and is the ``expected_hash`` passed to
+    Every stamp is confirmed on the controlling terminal (see
+    :func:`_open_terminal`), not on stdin: the file and its current hash
+    are printed there and ``Approve <id>? [y/N]`` is read from there,
+    for a bare PATH and PATH@HASH alike. A process with no terminal,
+    which is where a model's shell tool runs, gets every file refused.
+    PATH@HASH is refused without asking when the file no longer hashes
+    to HASH. The hash printed is computed from the same read of the file
+    as the text printed, and is the ``expected_hash`` passed to
     :func:`~kitt.tools.crew_reqs.approve_reqs`, so an edit landing
     between the showing and the stamp is refused rather than approved.
-    Control characters are printed escaped, so what the operator reads
-    is every character being stamped. A bare PATH stamps only after the
-    operator answers yes at the terminal; with no terminal it is
-    refused, because nobody is there to have read it.
+    Invisible characters are printed escaped, so what the operator reads
+    is every character being stamped. ``--dry-run`` prints to stdout,
+    stamps nothing, and needs no terminal.
     """
     import json
 
     from .tools import crew_reqs
 
-    results: list[tuple[str, bool]] = []
-    for arg in args.reqs:
-        path, given = _split_req_arg(arg)
+    terminal: _Terminal | None = None
+    if not args.dry_run:
         try:
-            text = path.read_bytes().decode("utf-8")
-        except (OSError, UnicodeDecodeError) as e:
-            results.append((f"error: requirement {path}: cannot read: {e}", False))
-            continue
-        req = crew_reqs._parse_req(path, text)
-        if isinstance(req, crew_reqs._ReqError):
-            results.append((f"error: {req.message}", False))
-            continue
-        current = crew_reqs.requirement_hash(req.frontmatter, req.body)
-        req_id, _ = _visible_text(str(req.frontmatter.get("id") or path.stem))
+            terminal = _open_terminal()
+        except OSError:
+            for arg in args.reqs:
+                path, _ = _split_req_arg(arg)
+                print(f"error: requirement {path} not approved: {NO_TERMINAL}", file=sys.stderr)
+            return 1
 
-        shown, escaped = _visible_text(text)
-        print(f"==> {path}")
-        if escaped:
-            print(
-                f"warning: {path} contains control characters, shown below as escapes "
-                "such as \\r and \\x1b; the file holds the raw characters"
-            )
-        print(shown, end="" if shown.endswith("\n") else "\n")
-        print(f"current hash: {current}")
-        print()
-
-        expected = given or current
-        if args.dry_run:
-            if expected == current:
-                results.append((f"would approve {req_id} {current}", True))
-            else:
-                results.append(
-                    (
-                        f"error: requirement {path} does not match the given hash "
-                        f"(given {expected}, now {current}); not approved",
-                        False,
-                    )
-                )
-            continue
-
-        if given is None:
-            if not sys.stdin.isatty():
-                results.append(
-                    (
-                        f"error: requirement {path}: a bare PATH is confirmed at a "
-                        f"terminal, and stdin is not one; to approve the text "
-                        f"printed above, pass {path}@{current}",
-                        False,
-                    )
-                )
+    results: list[tuple[str, bool]] = []
+    try:
+        for arg in args.reqs:
+            path, given = _split_req_arg(arg)
+            try:
+                text = path.read_bytes().decode("utf-8")
+            except (OSError, UnicodeDecodeError) as e:
+                results.append((f"error: requirement {path}: cannot read: {e}", False))
                 continue
-            if not _confirm(req_id):
+            req = crew_reqs._parse_req(path, text)
+            if isinstance(req, crew_reqs._ReqError):
+                results.append((f"error: {req.message}", False))
+                continue
+            current = crew_reqs.requirement_hash(req.frontmatter_text, req.body)
+            req_id, _ = _visible_text(str(req.frontmatter.get("id") or path.stem))
+            expected = given or current
+            mismatch = (
+                f"error: requirement {path} does not match the given hash "
+                f"(given {expected}, now {current}); not approved"
+            )
+
+            if terminal is None:
+                _show_req(lambda line: print(line, end=""), path, text, current)
+                if expected == current:
+                    results.append((f"would approve {req_id} {current}", True))
+                else:
+                    results.append((mismatch, False))
+                continue
+
+            if expected != current:
+                results.append((mismatch, False))
+                continue
+            _show_req(terminal.write, path, text, current)
+            terminal.write(f"Approve {req_id}? [y/N] ")
+            if terminal.readline().strip().lower() not in ("y", "yes"):
                 results.append((f"error: {req_id} not approved; the file is unchanged", False))
                 continue
 
-        outcome = json.loads(
-            crew_reqs.approve_reqs([{"path": str(path), "expected_hash": expected}])
-        )
-        if outcome["approved"]:
-            stamped = outcome["approved"][0]
-            results.append((f"approved {req_id} {stamped['hash']}", True))
-        else:
-            results.extend((f"error: {message}", False) for message in outcome["errors"])
+            outcome = json.loads(
+                crew_reqs.approve_reqs([{"path": str(path), "expected_hash": expected}])
+            )
+            if outcome["approved"]:
+                stamped = outcome["approved"][0]
+                results.append((f"approved {req_id} {stamped['hash']}", True))
+            else:
+                results.extend((f"error: {message}", False) for message in outcome["errors"])
+    finally:
+        if terminal is not None:
+            terminal.close()
 
     for line, ok in results:
         print(line, file=sys.stdout if ok else sys.stderr)

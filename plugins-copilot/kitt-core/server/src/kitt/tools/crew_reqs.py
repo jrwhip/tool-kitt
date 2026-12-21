@@ -7,9 +7,10 @@ batch of requirements ahead of time, and a run proceeds on any
 requirement whose approval still matches what the operator read. These
 functions keep that check deterministic:
 
-* :func:`requirement_hash` covers the whole requirement, frontmatter
-  and body, except its ``status`` and ``approved`` fields. A status
-  change or a re-stamp never voids an approval; any other edit does.
+* :func:`requirement_hash` covers the whole file as written except its
+  ``status`` and ``approved`` lines: frontmatter comments, key order and
+  layout included. A status change or a re-stamp never voids an
+  approval; any other edit does.
 * :func:`check_req_approval` reports whether one requirement's stamp
   is ``approved``, ``stale`` (edited since), or ``missing``, and the
   requirement's current hash.
@@ -34,12 +35,15 @@ functions keep that check deterministic:
   or finishes a backlog, so ``autorun.sh`` reads why the session ended
   from a file rather than from the session's output.
 
-Both requirement writers rewrite one frontmatter field, keep every other line as
-written, and write the file's own line endings byte for byte. They
-parse the text they built before writing it: the file is written only
-when the field reads back as the value just set and every other field
-and the body read back unchanged. A layout the line edit cannot handle
-(flow-style frontmatter, a duplicated key) and a write the filesystem
+Both requirement writers rewrite the value of one frontmatter field and
+keep everything else as written: a comment on the field's own line,
+every other line, the delimiter lines, a leading byte order mark, and
+the file's own line endings byte for byte. They parse the text they
+built before writing it: the file is written only when the field reads
+back as the value just set and every other field and the body read back
+unchanged, and only when the file on disk is still the one they read. A
+layout the line edit cannot handle (flow-style frontmatter, a duplicated
+key), a file changed while being updated, and a write the filesystem
 refuses are reported and the file left as it was.
 
 Only local requirement files carry frontmatter. With
@@ -70,7 +74,7 @@ if TYPE_CHECKING:
 
 HASH_PREFIX = "sha256:"
 STATUS_VALUES: tuple[str, ...] = ("pending", "in_progress", "done", "cancelled")
-UNHASHED_FIELDS: frozenset[str] = frozenset({"approved", "status"})
+UNHASHED_FIELDS: tuple[str, ...] = ("approved", "status")
 DEFAULT_REQUIREMENTS_DIR = "requirements"
 
 APPROVAL_APPROVED = "approved"
@@ -81,50 +85,52 @@ CREW_STOP_FILE = ".kitt/crew-stop.json"
 CREW_STOP_STATES: tuple[str, ...] = ("blocked", "escalated", "complete")
 
 
-def _canonical(value: Any) -> Any:
-    """``value`` in a form ``json.dumps`` serializes the same in every process.
-
-    Every mapping key, at any depth, becomes a string: YAML allows
-    non-string keys (``{1: a}``), which ``json.dumps`` with
-    ``sort_keys`` cannot order against string keys. A set (YAML
-    ``!!set``) becomes a list sorted by each item's JSON form, because
-    set iteration order varies with the process's hash seed.
-    """
-    if isinstance(value, dict):
-        return {str(k): _canonical(v) for k, v in value.items()}
-    if isinstance(value, (list, tuple)):
-        return [_canonical(v) for v in value]
-    if isinstance(value, (set, frozenset)):
-        items = [_canonical(v) for v in value]
-        return sorted(items, key=lambda item: json.dumps(item, sort_keys=True, default=str))
-    return value
+def _normalized(text: str) -> str:
+    """``text`` with ``\\n`` line endings and no trailing spaces or tabs on any line."""
+    return "\n".join(line.rstrip(" \t") for line in text.replace("\r\n", "\n").split("\n"))
 
 
-def requirement_hash(frontmatter: dict[str, Any], body: str) -> str:
+def requirement_hash(frontmatter_text: str, body: str) -> str:
     """The approval hash of a requirement.
 
-    Covers every frontmatter field except ``status`` and ``approved``,
-    in a canonical form (key order and YAML layout do not matter), plus
-    the body. Trailing whitespace on each body line and blank lines at
-    either end of the body are ignored, so re-saving the file in
-    another editor does not void an approval. Every other change does.
+    Covers the whole file as written except its ``status`` and
+    ``approved`` lines: the frontmatter text, comments, key order and
+    layout included, less every line of those two fields (the key line
+    and the continuation lines under it, found as :func:`_set_field`
+    finds them), plus the body. Line endings count as ``\\n``, and
+    trailing spaces and tabs on a line and blank lines at either end of
+    the body are ignored, so re-saving the file in another editor does
+    not void an approval. Every other change does.
     """
-    fields = _canonical({k: v for k, v in frontmatter.items() if str(k) not in UNHASHED_FIELDS})
-    canonical = json.dumps(fields, sort_keys=True, default=str)
-    lines = [line.rstrip() for line in body.splitlines()]
-    normalized = "\n".join(lines).strip("\n")
-    payload = f"{canonical}\n---\n{normalized}"
+    lines = frontmatter_text.splitlines(keepends=True)
+    for key in UNHASHED_FIELDS:
+        while (span := _field_span(lines, key)) is not None:
+            del lines[span[0] : span[1]]
+    frontmatter = _normalized("".join(lines))
+    body_text = _normalized(body).strip("\n")
+    payload = f"{frontmatter}\n---\n{body_text}"
     return HASH_PREFIX + hashlib.sha256(payload.encode("utf-8")).hexdigest()
 
 
 @dataclass(frozen=True)
 class _Req:
-    """A requirement file read into its parts."""
+    """A requirement file read into its parts.
+
+    ``text`` is the whole file as read, and is exactly ``bom +
+    opening + frontmatter_text + closing + body``: ``bom`` is any byte
+    order mark before the opening ``---`` line, and ``opening`` and
+    ``closing`` are the two delimiter lines as written, line endings
+    included.
+    """
 
     frontmatter: dict[str, Any]
     frontmatter_text: str
     body: str
     newline: str
+    text: str
+    bom: str
+    opening: str
+    closing: str
 
 
 @dataclass(frozen=True)
@@ -162,7 +168,13 @@ def _parse_req(path: Path, text: str) -> _Req | _ReqError:
         return _ReqError(path, f"malformed frontmatter: {e}")
     if not isinstance(parsed, dict):
         return _ReqError(path, "frontmatter is not a mapping")
-    return _Req(parsed, frontmatter_text, body, _newline(text))
+    # _split_frontmatter cuts the same lines: the BOM, the opening line,
+    # the frontmatter, the closing line, then the body.
+    stripped = text.lstrip("\ufeff")
+    bom = text[: len(text) - len(stripped)]
+    opening = stripped.splitlines(keepends=True)[0]
+    closing = stripped[len(opening) + len(frontmatter_text) : len(stripped) - len(body)]
+    return _Req(parsed, frontmatter_text, body, _newline(text), text, bom, opening, closing)
 
 
 def _read_req(path: Path) -> _Req | _ReqError:
@@ -190,20 +202,20 @@ def _continues_value(line: str) -> bool:
     return line[:1] in (" ", "\t") or line.startswith("- ") or line.rstrip() == "-"
 
 
-def _set_field(frontmatter_text: str, key: str, value: str, newline: str) -> tuple[str, bool]:
-    """Set one top-level frontmatter field, keeping every other line as written.
-
-    The field's key line, written plain (``key:``) or quoted
-    (``"key":``, ``'key':``), and every continuation line under it
-    become the single ``key: value`` line. Blank lines inside the value
-    go with it; blank lines after it stay. With no key line the field
-    is appended. Returns the new text and whether a key line was
-    replaced.
-    """
-    replacement = f"{key}: {value}{newline}"
+def _key_line(key: str) -> re.Pattern[str]:
+    """The start of ``key``'s line, written plain (``key:``) or quoted (``"key":``, ``'key':``)."""
     k = re.escape(key)
-    key_line = re.compile(rf"""(?:{k}|"{k}"|'{k}')[ \t]*:""")
-    lines = frontmatter_text.splitlines(keepends=True)
+    return re.compile(rf"""(?:{k}|"{k}"|'{k}')[ \t]*:""")
+
+
+def _field_span(lines: list[str], key: str) -> tuple[int, int] | None:
+    """The ``[start, end)`` line range of the first top-level ``key`` field, or None.
+
+    The range is the key line and every continuation line under it.
+    Blank lines inside the value belong to it; blank lines after it do
+    not.
+    """
+    key_line = _key_line(key)
     for start, line in enumerate(lines):
         if not key_line.match(line):
             continue
@@ -217,28 +229,65 @@ def _set_field(frontmatter_text: str, key: str, value: str, newline: str) -> tup
                 end = scan
             else:
                 break
-        return "".join(lines[:start]) + replacement + "".join(lines[end:]), True
-    if frontmatter_text and not frontmatter_text.endswith("\n"):
-        frontmatter_text += newline
-    return frontmatter_text + replacement, False
+        return start, end
+    return None
+
+
+# A comment after the value on a key line: whitespace, then ``#`` to the
+# end of the line.
+_TRAILING_COMMENT = re.compile(r"[ \t]+#[^\r\n]*")
+
+
+def _line_comment(key_line: str, key: str) -> str:
+    """The ``  # comment`` ending ``key_line``, as written, or ``""``.
+
+    Only a comment after a value without quotes counts: in a quoted
+    value a ``#`` may be part of the text.
+    """
+    value = _key_line(key).sub("", key_line, count=1)
+    match = _TRAILING_COMMENT.search(value)
+    if not match or "'" in value[: match.start()] or '"' in value[: match.start()]:
+        return ""
+    return match.group(0)
+
+
+def _set_field(frontmatter_text: str, key: str, value: str, newline: str) -> tuple[str, bool]:
+    """Set one top-level frontmatter field, keeping every other line as written.
+
+    The field's lines (see :func:`_field_span`) become the single
+    ``key: value`` line, keeping a comment that ended the key line
+    (``status: done  # pending | done``). With no key line the field is
+    appended. Returns the new text and whether a key line was replaced.
+    """
+    lines = frontmatter_text.splitlines(keepends=True)
+    span = _field_span(lines, key)
+    if span is None:
+        if frontmatter_text and not frontmatter_text.endswith("\n"):
+            frontmatter_text += newline
+        return frontmatter_text + f"{key}: {value}{newline}", False
+    start, end = span
+    replacement = f"{key}: {value}{_line_comment(lines[start], key)}{newline}"
+    return "".join(lines[:start]) + replacement + "".join(lines[end:]), True
 
 
 def _write_field(path: Path, req: _Req, key: str, value: str) -> str | None:
     """Write ``key: value`` into the requirement's frontmatter, or say why not.
 
-    The rewritten text is encoded to the exact bytes that will land on
-    disk, and those bytes are decoded and parsed again before the write.
+    The rewritten text keeps the file's byte order mark and delimiter
+    lines as read, and is encoded to the exact bytes that will land on
+    disk; those bytes are decoded and parsed again before the write.
     They land only when the field reads back as ``value`` and every
     other field and the body read back as they were. A field the
     frontmatter already has must be rewritten in place: when no line
     for it was found (a layout the line edit does not recognize), an
     appended line would sit beside the original as a duplicate key, so
-    the rewrite is refused. A refused rewrite or a failed write leaves
-    the file untouched and returns the error.
+    the rewrite is refused. Just before writing, the file is read again,
+    and a file that no longer holds the bytes ``req`` was read from is
+    refused rather than overwritten. A refused rewrite or a failed write
+    leaves the file untouched and returns the error.
     """
-    nl = req.newline
-    frontmatter_text, replaced = _set_field(req.frontmatter_text, key, value, nl)
-    data = f"---{nl}{frontmatter_text}---{nl}{req.body}".encode()
+    frontmatter_text, replaced = _set_field(req.frontmatter_text, key, value, req.newline)
+    data = f"{req.bom}{req.opening}{frontmatter_text}{req.closing}{req.body}".encode()
     reread = _parse_req(path, data.decode("utf-8"))
     if (
         (key in req.frontmatter and not replaced)
@@ -248,6 +297,8 @@ def _write_field(path: Path, req: _Req, key: str, value: str) -> str | None:
     ):
         return f"requirement {path}: could not rewrite {key} safely; edit the file by hand"
     try:
+        if path.read_bytes() != req.text.encode("utf-8"):
+            return f"requirement {path} changed while being updated; retry"
         atomic_write_bytes(path, data)
     except OSError as e:
         return f"requirement {path}: could not write {key}: {e}"
@@ -297,7 +348,7 @@ def approve_reqs(reqs: list[dict[str, str]]) -> str:
         if isinstance(req, _ReqError):
             errors.append(req.message)
             continue
-        digest = requirement_hash(req.frontmatter, req.body)
+        digest = requirement_hash(req.frontmatter_text, req.body)
         if digest != expected:
             errors.append(
                 f"requirement {path} changed since it was shown "
@@ -324,8 +375,9 @@ def check_req_approval(req_path: str) -> str:
         JSON: ``{"ok": bool, "path", "id", "state": "approved" | "stale"
         | "missing", "hash", "errors": [...]}``. ``hash`` is the
         requirement's current hash: the operator approves this text by
-        running ``approve-reqs.sh <path>@<hash>`` from the terminal,
-        which stamps the file only if it still hashes to this value.
+        running ``approve-reqs.sh <path>@<hash>`` in a terminal window,
+        which asks there and stamps the file only if it still hashes to
+        this value.
         ``stale`` means the requirement changed after approval; the REQ
         review gate runs again before any dispatch. Read-only.
     """
@@ -343,7 +395,7 @@ def check_req_approval(req_path: str) -> str:
             },
             indent=2,
         )
-    digest = requirement_hash(req.frontmatter, req.body)
+    digest = requirement_hash(req.frontmatter_text, req.body)
     return json.dumps(
         {
             "ok": True,
@@ -361,7 +413,7 @@ def set_req_status(req_path: str, status: str) -> str:
     """Record a requirement's ``status:`` in its frontmatter.
 
     The approval stamp is unaffected, because the hash leaves out the
-    ``status`` field.
+    ``status`` lines.
 
     Args:
         req_path: Absolute path of a local requirement file.
@@ -616,7 +668,9 @@ def next_ready_req(kitt_yml_path: str) -> str:
                 "priority": priority,
                 "status": frontmatter["status"],
                 "depends_on": [str(d) for d in depends],
-                "approval": _approval_state(frontmatter, requirement_hash(frontmatter, req.body)),
+                "approval": _approval_state(
+                    frontmatter, requirement_hash(req.frontmatter_text, req.body)
+                ),
             }
         )
 

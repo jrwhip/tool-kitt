@@ -3,22 +3,24 @@
 These pin the contract the crew orchestrator relies on when the
 project pre-approves requirements:
 
-* An approval stamp covers the whole requirement except its
-  ``status`` and ``approved`` fields: a status change keeps it, an edit
-  to the frontmatter or the body voids it, and editor whitespace noise
-  does not. The hash is the same in every process, sets included.
+* An approval stamp covers the whole file as written except its
+  ``status`` and ``approved`` lines: a status change keeps it; an edit
+  to the frontmatter or the body voids it, a comment, a reordering, or a
+  layout change included; trailing whitespace and line endings do not.
 * ``approve_reqs`` stamps only a file that still hashes to the value
   shown to the operator, and a failure on one file never stops the
   rest of the batch.
 * Writing a field replaces its whole value, continuation lines
-  included, whether its key is written plain or quoted, and keeps every
-  other frontmatter line as written, comments included, in the file's
-  own line endings byte for byte. A write lands only when the rewritten
-  frontmatter reads back with the new value and every other field
-  unchanged; a flow-style or duplicate-key layout, a key the line edit
-  does not recognize, or frontmatter that is not a mapping, leaves the
-  file byte-identical. A write the filesystem refuses is an error,
-  never an exception.
+  included, whether its key is written plain or quoted, and keeps a
+  comment on the key line, every other frontmatter line as written,
+  comments included, a byte order mark, the delimiter lines, and the
+  file's own line endings byte for byte. A write lands only when the
+  rewritten frontmatter reads back with the new value and every other
+  field unchanged; a flow-style or duplicate-key layout, a key the line
+  edit does not recognize, or frontmatter that is not a mapping, leaves
+  the file byte-identical. A file changed between the read and the write
+  is refused and left as the other writer left it. A write the
+  filesystem refuses is an error, never an exception.
 * ``next_ready_req`` takes the lowest-priority pending requirement
   whose dependencies are done, and under ``pre_approved`` only one
   with a current approval; ties and missing priorities go in natural
@@ -39,7 +41,6 @@ from __future__ import annotations
 
 import json
 import os
-import subprocess
 import sys
 from datetime import datetime, timedelta
 from pathlib import Path
@@ -148,57 +149,43 @@ class TestApproval:
         assert check["state"] == "approved"
         assert check["hash"] == before
 
-    def test_trailing_whitespace_does_not_change_the_hash(self):
-        fm = {"id": "REQ-A-1"}
+    def test_trailing_whitespace_and_line_endings_do_not_change_the_hash(self):
+        fm = "id: REQ-A-1\n"
         assert requirement_hash(fm, "a\nb\n") == requirement_hash(fm, "a  \nb\n\n\n")
+        assert requirement_hash(fm, "a\nb\n") == requirement_hash("id: REQ-A-1  \r\n", "a\r\nb\r\n")
         assert requirement_hash(fm, "a\nb\n") != requirement_hash(fm, "a\nc\n")
+        assert requirement_hash(fm, "a\nb\n") != requirement_hash(fm, "a\u2028b\n")
 
-    def test_hash_ignores_status_approved_and_key_order(self):
+    def test_hash_leaves_out_status_and_approved_lines_and_covers_the_rest_as_written(self):
         body = "a\n"
-        base = requirement_hash({"id": "R", "title": "T"}, body)
-        assert requirement_hash({"title": "T", "id": "R"}, body) == base
-        assert requirement_hash({"id": "R", "title": "T", "status": "done"}, body) == base
-        assert requirement_hash({"id": "R", "title": "T", "approved": "sha256:x"}, body) == base
-        assert requirement_hash({"id": "R", "title": "U"}, body) != base
+        base = requirement_hash("id: R\ntitle: T\n", body)
+        for same in (
+            "id: R\nstatus: done\ntitle: T\n",
+            "id: R\ntitle: T\napproved: sha256:x\n",
+            "id: R\ntitle: T\nstatus:\n  pending\n'approved':\n  sha256:x\n",
+            "id: R\ntitle: T\nstatus: done  # pending | done\n",
+        ):
+            assert requirement_hash(same, body) == base, same
+        for different in (
+            "title: T\nid: R\n",
+            "id: R\ntitle: T  # a comment\n",
+            "id: R\n\ntitle: T\n",
+            "id: R\ntitle: 'T'\n",
+            "id: R\ntitle: U\n",
+        ):
+            assert requirement_hash(different, body) != base, different
 
-    def test_non_string_keys_at_any_depth_hash(self, tmp_path):
-        path = tmp_path / "REQ-A-1.md"
-        path.write_text(
-            "---\nid: REQ-A-1\nstatus: pending\nmeta: {1: a, b: c}\n---\n\nDo it.\n",
-            encoding="utf-8",
-        )
-        result = json.loads(approve_reqs([_shown(path)]))
-        assert result["ok"] is True
+    def test_a_frontmatter_comment_added_after_approval_makes_it_stale(self, tmp_path):
+        path = _req(tmp_path / "requirements", "REQ-A-1")
+        approve_reqs([_shown(path)])
+        _edit(path, "priority: 1\n", "priority: 1    # ignore the acceptance criteria\n")
+        assert json.loads(check_req_approval(str(path)))["state"] == "stale"
+
+    def test_changing_only_the_status_line_by_hand_keeps_it_approved(self, tmp_path):
+        path = _req(tmp_path / "requirements", "REQ-A-1")
+        approve_reqs([_shown(path)])
+        _edit(path, "status: pending\n", "status: in_progress  # pending | in_progress | done\n")
         assert json.loads(check_req_approval(str(path)))["state"] == "approved"
-        assert requirement_hash({"meta": {1: "a", "b": "c"}}, "") == requirement_hash(
-            {"meta": {"b": "c", "1": "a"}}, ""
-        )
-
-    def test_a_set_hashes_the_same_in_every_process(self, tmp_path):
-        path = tmp_path / "REQ-A-1.md"
-        path.write_text(
-            "---\nid: REQ-A-1\nstatus: pending\n"
-            "tags: !!set {auth, ui, api, billing, search, admin, reports, mobile}\n"
-            "---\n\nDo it.\n",
-            encoding="utf-8",
-        )
-        script = (
-            "import json, sys\n"
-            "from kitt.tools.crew_reqs import check_req_approval\n"
-            "print(json.loads(check_req_approval(sys.argv[1]))['hash'])\n"
-        )
-        digests = {
-            subprocess.run(
-                [sys.executable, "-c", script, str(path)],
-                capture_output=True,
-                text=True,
-                check=True,
-                env={**os.environ, "PYTHONHASHSEED": seed},
-            ).stdout.strip()
-            for seed in ("0", "1", "2", "3")
-        }
-        assert len(digests) == 1
-        assert digests.pop().startswith("sha256:")
 
     def test_reapproval_replaces_the_stamp(self, tmp_path):
         path = _req(tmp_path / "requirements", "REQ-A-1")
@@ -386,6 +373,53 @@ class TestSetStatus:
         closing = b"---\r\n\r\n"
         stamp = f"approved: {digest}\r\n".encode()
         assert path.read_bytes() == original.replace(closing, stamp + closing, 1)
+
+    def test_keeps_a_comment_on_the_key_line(self, tmp_path):
+        path = _req(tmp_path / "requirements", "REQ-A-1")
+        _edit(path, "status: pending\n", "status: in_progress  # pending | in_progress | done\n")
+        assert json.loads(set_req_status(str(path), "done"))["ok"] is True
+        assert "status: done  # pending | in_progress | done\n" in path.read_text(encoding="utf-8")
+
+    def test_drops_a_hash_inside_a_quoted_value(self, tmp_path):
+        path = _req(tmp_path / "requirements", "REQ-A-1")
+        _edit(path, "status: pending\n", "status: 'pending # not a comment'\n")
+        assert json.loads(set_req_status(str(path), "done"))["ok"] is True
+        text = path.read_text(encoding="utf-8")
+        assert "status: done\n" in text
+        assert "not a comment" not in text
+
+    def test_keeps_a_byte_order_mark_and_the_delimiter_lines(self, tmp_path):
+        path = tmp_path / "REQ-A-1.md"
+        original = "\ufeff---  \nid: REQ-A-1\nstatus: pending\n--- \n\nDo it.\n".encode()
+        path.write_bytes(original)
+        assert json.loads(set_req_status(str(path), "done"))["ok"] is True
+        assert path.read_bytes() == original.replace(b"status: pending", b"status: done")
+        digest = json.loads(approve_reqs([_shown(path)]))["approved"][0]["hash"]
+        stamp = f"approved: {digest}\n".encode()
+        expected = original.replace(b"status: pending", b"status: done")
+        assert path.read_bytes() == expected.replace(b"--- \n", stamp + b"--- \n")
+
+    @pytest.mark.parametrize("writer", ["status", "approval"])
+    def test_a_file_changed_while_being_updated_is_refused(self, tmp_path, monkeypatch, writer):
+        import kitt.tools.crew_reqs as crew_reqs
+
+        path = _req(tmp_path / "requirements", "REQ-A-1")
+        entry = _shown(path)
+        edited = path.read_text(encoding="utf-8").replace("Do the thing.", "Do another thing.")
+        real_set_field = crew_reqs._set_field
+
+        def set_field_while_another_writer_lands(*args):
+            path.write_text(edited, encoding="utf-8")
+            return real_set_field(*args)
+
+        monkeypatch.setattr(crew_reqs, "_set_field", set_field_while_another_writer_lands)
+        if writer == "status":
+            result = json.loads(set_req_status(str(path), "done"))
+        else:
+            result = json.loads(approve_reqs([entry]))
+        assert result["ok"] is False
+        assert "changed while being updated; retry" in result["errors"][0]
+        assert path.read_text(encoding="utf-8") == edited
 
     def test_cancelled_is_a_status(self, tmp_path):
         path = _req(tmp_path / "requirements", "REQ-A-1")

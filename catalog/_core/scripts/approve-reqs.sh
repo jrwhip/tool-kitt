@@ -4,19 +4,22 @@
 # Record the operator's approval of one or more requirement files, for
 # projects whose kitt.yml sets `crew.gates.req_review: pre_approved`.
 #
-# The operator runs this, never a model: type it with `!` in the session,
-# or run it in a terminal. The crew has no tool that writes an approval.
+# The operator runs this, never a model, in a terminal window. Every file is
+# printed on the controlling terminal (/dev/tty; the console on Windows) and
+# stamped only after the operator answers `Approve <id>? [y/N]` there with y.
+# A process with no terminal, which is where a model's shell tool runs, gets
+# every file refused. Typing it with `!` in a session works only when the
+# session's shell has the terminal. The crew has no tool that writes an
+# approval.
 #
 #   approve-reqs.sh requirements/REQ-AUTH-1.md
 #   approve-reqs.sh requirements/REQ-AUTH-1.md@sha256:<hash>
 #
-# `path@hash` stamps the file only if its current hash still matches the
-# one the operator was shown (`check_req_approval` reports it), so an edit
-# made after the showing is never approved; it never asks. A bare `path`
-# prints the file and asks `Approve <id>? [y/N]` when run in a terminal,
-# and is refused when stdin is not one (as under `!`), with the
-# `path@hash` argument to pass instead. Arguments are passed to
-# `kitt approve-reqs` unchanged; see `kitt approve-reqs --help`.
+# `path@hash` is refused without asking when the file's current hash no
+# longer matches the one the operator was shown (`check_req_approval`
+# reports it), so an edit made after the showing is never approved.
+# Arguments are passed to `kitt approve-reqs` unchanged; see
+# `kitt approve-reqs --help`.
 
 set -euo pipefail
 

@@ -25,8 +25,10 @@ c. **autorun.sh stops on the crew's stop record.** A fake
    ``complete`` 5, and a record with no known state 4. A record left by an
    earlier session is deleted before the session starts, so it decides
    nothing. With no record the auditor's BLOCKED verdict in the output still
-   exits 3, and prose that mentions the escalation line does not exit 4.
-   Run under every available shell the script claims.
+   exits 3, unless the session was rate limited: then autorun waits and
+   resumes. Prose that mentions the escalation line does not exit 4. A
+   relative ``WORK_DIR`` finds the record the session wrote. Run under every
+   available shell the script claims.
 """
 
 from __future__ import annotations
@@ -105,29 +107,43 @@ def run_autorun(
     *,
     record: str | None = None,
     stale_record: str | None = None,
+    second_record: str | None = None,
+    relative_work_dir: bool = False,
 ) -> subprocess.CompletedProcess[str]:
-    """Run autorun.sh once against a fake CLI that prints ``session``.
+    """Run autorun.sh against a fake CLI that prints ``session``.
 
     With ``record`` the fake CLI also writes it to ``.kitt/crew-stop.json``
     in its working directory, the session's launch directory. With
     ``stale_record`` that file exists before autorun starts, as if left by
-    an earlier session. ``osascript`` is stubbed on PATH so a stop never
-    raises a real macOS notification during the test run.
+    an earlier session. With ``second_record`` a resumed second session
+    prints nothing and writes that record, so the loop ends there; the
+    fake CLI marks each session it runs in ``sessions.txt`` under
+    ``tmp_path``. With ``relative_work_dir`` autorun starts in ``tmp_path``
+    with ``WORK_DIR=work``. ``osascript`` and ``sleep`` are stubbed on PATH,
+    so a stop never raises a real macOS notification and a rate-limit wait
+    returns at once.
     """
     work_dir = tmp_path / "work"
     work_dir.mkdir()
     fake_bin = tmp_path / "bin"
     fake_bin.mkdir()
-    osascript = fake_bin / "osascript"
-    osascript.write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
-    osascript.chmod(0o755)
+    for stub in ("osascript", "sleep"):
+        (fake_bin / stub).write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
+        (fake_bin / stub).chmod(0o755)
     session_file = tmp_path / "session.txt"
     session_file.write_bytes((session + "\n").encode("utf-8"))
+    sessions = tmp_path / "sessions.txt"
     command = f"cat '{session_file}'"
     if record is not None:
         record_file = tmp_path / "record.json"
         record_file.write_text(record, encoding="utf-8")
         command += f"; mkdir -p .kitt && cp '{record_file}' .kitt/crew-stop.json"
+    if second_record is not None:
+        second_file = tmp_path / "second-record.json"
+        second_file.write_text(second_record, encoding="utf-8")
+        resumed = f"mkdir -p .kitt && cp '{second_file}' .kitt/crew-stop.json"
+        command = f"if [ -s '{sessions}' ]; then {resumed}; else {command}; fi"
+    command += f"; echo session >> '{sessions}'"
     if stale_record is not None:
         (work_dir / ".kitt").mkdir()
         (work_dir / ".kitt" / "crew-stop.json").write_text(stale_record, encoding="utf-8")
@@ -135,14 +151,16 @@ def run_autorun(
     env = {
         "PATH": f"{fake_bin}{os.pathsep}{os.environ['PATH']}",
         "HOME": str(tmp_path),
-        "WORK_DIR": str(work_dir),
+        "WORK_DIR": "work" if relative_work_dir else str(work_dir),
         "CLI_RESUME_CMD": command,
+        "WAIT_TIME": "0",
     }
     return subprocess.run(
         [shell, str(AUTORUN)],
         capture_output=True,
         text=True,
         env=env,
+        cwd=tmp_path,
         timeout=30,
         check=False,
     )
@@ -190,3 +208,22 @@ def test_autorun_does_not_stop_on_escalation_text_without_a_stop_record(tmp_path
     session = "working...\n## Crew Escalation: REQ-042 — acceptance criteria contradict the spec"
     result = run_autorun(tmp_path, shell, session)
     assert result.returncode == 1, result.stdout + result.stderr
+
+
+@pytest.mark.parametrize("shell", AUTORUN_SHELLS)
+def test_autorun_waits_out_a_rate_limit_past_a_blocked_verdict_without_a_stop_record(
+    tmp_path: Path, shell: str
+):
+    """A routed BLOCKED verdict in a rate-limited session's output does not stop the loop."""
+    session = f"working...\n{BLOCKED_LINE}\nrouting the blocker...\nYou've hit your limit"
+    result = run_autorun(tmp_path, shell, session, second_record=stop_record("complete"))
+    assert result.returncode == 5, result.stdout + result.stderr
+    assert (tmp_path / "sessions.txt").read_text(encoding="utf-8").count("session") == 2
+
+
+@pytest.mark.parametrize("shell", AUTORUN_SHELLS)
+def test_autorun_reads_the_stop_record_under_a_relative_work_dir(tmp_path: Path, shell: str):
+    result = run_autorun(
+        tmp_path, shell, "working...", record=stop_record("complete"), relative_work_dir=True
+    )
+    assert result.returncode == 5, result.stdout + result.stderr

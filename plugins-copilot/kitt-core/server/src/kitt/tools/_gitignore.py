@@ -20,7 +20,7 @@ know it exists.
 Idempotent: a fresh project gets a ``.gitignore`` holding a labelled
 KITT section with the entry; a project that already gitignores the
 file is a no-op; a project whose ``.gitignore`` already has the KITT
-section gets the entry added inside it; any other ``.gitignore`` gets
+section gets the entry added inside it, footer or not; any other ``.gitignore`` gets
 the KITT section appended, so the operator can see what KITT added
 and why.
 
@@ -67,14 +67,27 @@ def _gitignore_has_entry(text: str, entry: str) -> bool:
 
 
 def _with_entry(existing: str, entry: str) -> str:
-    """``existing`` with ``entry`` inside the KITT section, adding the section if absent."""
+    """``existing`` with ``entry`` inside the KITT section, adding the section if absent.
+
+    The entry goes just above the section's footer. A section whose
+    footer is missing (an operator deleted it) ends at its last line
+    before a blank line or the end of the file, and the entry goes after
+    that line; a second header is never written.
+    """
     lines = existing.splitlines(keepends=True)
     stripped = [line.strip() for line in lines]
     if _KITT_GITIGNORE_HEADER in stripped:
         start = stripped.index(_KITT_GITIGNORE_HEADER)
         if _KITT_GITIGNORE_FOOTER in stripped[start:]:
-            footer = stripped.index(_KITT_GITIGNORE_FOOTER, start)
-            return "".join(lines[:footer]) + f"{entry}\n" + "".join(lines[footer:])
+            end = stripped.index(_KITT_GITIGNORE_FOOTER, start)
+        else:
+            end = start + 1
+            while end < len(lines) and stripped[end]:
+                end += 1
+        before = "".join(lines[:end])
+        if not before.endswith("\n"):
+            before += "\n"
+        return before + f"{entry}\n" + "".join(lines[end:])
 
     section = f"{_KITT_GITIGNORE_HEADER}\n{entry}\n{_KITT_GITIGNORE_FOOTER}\n"
     if not existing:

@@ -4,9 +4,9 @@
 # Unattended-run loop for long AI CLI sessions. Detects rate-limit exits,
 # waits for the reset window, and resumes automatically. Stops and notifies
 # when the crew records a stop (a BLOCKED audit, an escalation to a person,
-# or a finished backlog), when the auditor's BLOCKED verdict appears in the
-# output, or when the CLI is asking for human input. Otherwise exits with an
-# informative code for supervised review.
+# or a finished backlog), when a session that was not rate limited ends with
+# the auditor's BLOCKED verdict in its output, or when the CLI is asking for
+# human input. Otherwise exits with an informative code for supervised review.
 #
 # Primary use case: long-running migration crews (legacy-migration pack's
 # scout to coder to tester to auditor loop, or any other multi-hour agent
@@ -20,7 +20,8 @@
 # ------------------------------------------------------------------------------
 # Required environment variables
 # ------------------------------------------------------------------------------
-#   WORK_DIR        Absolute path to the project the agents are working on.
+#   WORK_DIR        Path to the project the agents are working on. A relative
+#                   path is resolved against the directory autorun starts in.
 #                   The script will cd into this directory before launching
 #                   the CLI.
 #
@@ -56,12 +57,18 @@
 #                       Default matches Claude Code's common question phrases.
 #
 #   BLOCKED_PATTERN     Extended regex applied to the last 100 lines of
-#                       SESSION_OUTPUT to detect a BLOCKED audit verdict before
-#                       resuming. On match the script exits 3 instead of
-#                       resuming, so the loop never plows past a gate the
-#                       auditor closed. The default matches the crew auditor's
-#                       verdict line ("## PR Readiness Verdict: BLOCKED")
-#                       without matching UNBLOCKED.
+#                       SESSION_OUTPUT to detect a BLOCKED audit verdict. On
+#                       match the script exits 3 instead of resuming, so the
+#                       loop never plows past a gate the auditor closed.
+#                       Rate-limit detection takes precedence: under
+#                       orchestrator triage a BLOCKED verdict the orchestrator
+#                       routed back to the crew can sit in the output of a
+#                       session that then hit its limit, and that session
+#                       waits and resumes. A BLOCKED audit that stops the crew
+#                       is in the crew stop record, which is read first. The
+#                       default matches the crew auditor's verdict line
+#                       ("## PR Readiness Verdict: BLOCKED") without matching
+#                       UNBLOCKED.
 #                       Default: "PR Readiness Verdict: *BLOCKED"
 #
 # ------------------------------------------------------------------------------
@@ -74,8 +81,8 @@
 #                   Default: $SCRIPT_DIR/autorun_YYYYMMDD.log
 #
 #   SESSION_OUTPUT  File that captures the output of the most recent session,
-#                   used by the output-matching checks (BLOCKED verdict, rate
-#                   limit, needs input).
+#                   used by the output-matching checks (rate limit, BLOCKED
+#                   verdict, needs input).
 #                   Default: $SCRIPT_DIR/.last_session_output.txt
 #
 #   CREW_STOP_FILE  The crew's stop record. The crew orchestrator writes it
@@ -120,8 +127,8 @@
 #   64  Usage error (WORK_DIR missing or not a directory)
 #
 # After each session the checks run in this order, and the first that applies
-# decides the exit: Ctrl+C (0), the crew stop record (3, 4, or 5), BLOCKED
-# verdict in the output (3), rate limit (wait and resume), needs input (2),
+# decides the exit: Ctrl+C (0), the crew stop record (3, 4, or 5), rate limit
+# (wait and resume), BLOCKED verdict in the output (3), needs input (2),
 # otherwise unclear (1).
 #
 # ------------------------------------------------------------------------------
@@ -156,7 +163,7 @@ set -o pipefail
 
 if [ -z "${WORK_DIR:-}" ]; then
     echo "autorun.sh: WORK_DIR is required." >&2
-    echo "  Set WORK_DIR to the absolute path of the project the agents will work on." >&2
+    echo "  Set WORK_DIR to the path of the project the agents will work on." >&2
     echo "  Example: WORK_DIR=/Users/you/Projects/my-migration ./autorun.sh" >&2
     exit 64
 fi
@@ -165,6 +172,10 @@ if [ ! -d "$WORK_DIR" ]; then
     echo "autorun.sh: WORK_DIR does not exist or is not a directory: $WORK_DIR" >&2
     exit 64
 fi
+
+# Absolute from here on: every default below is derived from WORK_DIR, and the
+# script cds into it before the session runs.
+WORK_DIR="$(cd "$WORK_DIR" && pwd)"
 
 # ---- Defaults for optional variables -----------------------------------------
 
@@ -382,15 +393,6 @@ while true; do
         exit 4
     fi
 
-    # BLOCKED audit verdict means stop; never resume past a closed gate
-    if check_blocked; then
-        log "BLOCKED: session output matched BLOCKED_PATTERN (\"$BLOCKED_PATTERN\")."
-        log "The audit gate is closed. Resolve the blockers, then resume manually."
-        update_prompt_log "BLOCKED audit verdict detected, autorun stopped" $SESSION_COUNT
-        notify "Audit gate BLOCKED. Autorun stopped."
-        exit 3
-    fi
-
     # Rate limit means wait and loop
     if check_rate_limited; then
         DYNAMIC_WAIT=$(calculate_wait_time)
@@ -402,6 +404,15 @@ while true; do
         notify "Rate limited. Resuming in ${WAIT_HOURS}h"
         sleep $DYNAMIC_WAIT
         continue
+    fi
+
+    # BLOCKED audit verdict means stop; never resume past a closed gate
+    if check_blocked; then
+        log "BLOCKED: session output matched BLOCKED_PATTERN (\"$BLOCKED_PATTERN\")."
+        log "The audit gate is closed. Resolve the blockers, then resume manually."
+        update_prompt_log "BLOCKED audit verdict detected, autorun stopped" $SESSION_COUNT
+        notify "Audit gate BLOCKED. Autorun stopped."
+        exit 3
     fi
 
     # CLI is asking for human direction; stop and notify
