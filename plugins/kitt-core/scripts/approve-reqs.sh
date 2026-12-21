@@ -4,12 +4,13 @@
 # Record the operator's approval of one or more requirement files, for
 # projects whose kitt.yml sets `crew.gates.req_review: pre_approved`.
 #
-# The operator runs this in a terminal window. Every file is printed on the
-# controlling terminal (/dev/tty; the console on Windows) and stamped only
-# after the operator answers `Approve <id>? [y/N]` there with y. A process
-# with no terminal, which is where a model's shell tool ordinarily runs, gets
-# every file refused. Typing it with `!` in a session works only when the
-# session's shell has the terminal.
+# The operator runs this in a terminal window of their own, outside the agent
+# session. Every file is printed on the controlling terminal (/dev/tty; the
+# console on Windows) and stamped only after the operator answers
+# `Approve <id>? [y/N]` there with y. A process with no terminal gets every
+# file refused: a model's shell tool as it ordinarily runs, and a command the
+# operator types with `!` in a Claude Code session, which cannot open
+# /dev/tty either.
 #
 # The stamp records the operator's approval. The terminal confirmation, and
 # the approval-guard hook where a project registers it, block a model's

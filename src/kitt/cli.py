@@ -240,8 +240,9 @@ def build_parser() -> argparse.ArgumentParser:
             "Hangul fillers, a combining mark with no letter under it) are "
             "printed as visible escapes, with a warning naming the file. Run "
             "it yourself in a terminal window: a process with no terminal to "
-            "open (a CI job, a model's shell tool as it ordinarily runs) gets "
-            "every file refused. The "
+            "open (a CI job, a model's shell tool as it ordinarily runs, a "
+            "command typed with `!` in a Claude Code session) gets every file "
+            "refused. The "
             "confirmation blocks a model's ordinary route to a stamp; it does "
             "not make a forged stamp impossible for a model that deliberately "
             "works around it, through a pseudo-terminal for instance. On "
@@ -442,8 +443,8 @@ def _open_terminal() -> _Terminal:
     ``/dev/tty`` on POSIX, the console (``CONIN$``, ``CONOUT$``) on
     Windows. This is the terminal of the person who ran the command,
     whatever stdin and stdout are connected to; a process without one
-    (a CI job, a model's shell tool as it ordinarily runs) cannot open
-    it. A process that runs under a pseudo-terminal (``script``,
+    (a CI job, a model's shell tool as it ordinarily runs, a command
+    typed with ``!`` in a Claude Code session) cannot open it. A process that runs under a pseudo-terminal (``script``,
     ``expect``) has one, so this separates a terminal from a pipe, not
     the operator from a model.
     """

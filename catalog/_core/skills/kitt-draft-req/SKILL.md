@@ -64,7 +64,7 @@ In Jira or GitHub, the body is identical; frontmatter maps to issue fields (prio
 <approval>
 After the REQ set is written, when the project's `kitt.yml` has `crew.gates.req_review: pre_approved` (or the operator asks to approve the set now), take the operator through each REQ in turn: call `check_req_approval` on the file and hold its `hash`, then show the file verbatim, frontmatter and body.
 
-The stamp records the operator's approval, confirmed on their terminal. The terminal confirmation, and the approval-guard hook where the project registers it, block a model's ordinary routes to writing one; neither makes a forged stamp impossible for a model that deliberately works around them, which is why the rule below is yours to keep. Give the operator the exact line to run in a terminal window, one `<absolute path>@<held hash>` argument per REQ they have read:
+The stamp records the operator's approval, confirmed on their terminal. The terminal confirmation, and the approval-guard hook where the project registers it, block a model's ordinary routes to writing one; neither makes a forged stamp impossible for a model that deliberately works around them, which is why the rule below is yours to keep. Give the operator the exact line to paste into a terminal window outside this session, one `<absolute path>@<held hash>` argument per REQ they have read:
 
 {{harness:claude}}
 ```
@@ -79,7 +79,7 @@ KITT_CORE="${COPILOT_HOME:-$HOME/.copilot}/installed-plugins/kitt-marketplace/ki
 If that directory does not exist (a direct install), find the plugin's scripts directory with `find "${COPILOT_HOME:-$HOME/.copilot}/installed-plugins" -type d -path '*kitt-core/scripts'` and build the line with `<that directory>/approve-reqs.sh` instead.
 {{/harness}}
 
-Typing the line with `!` in this session works only when the session's shell has the terminal; a terminal window always does. For each file the script prints the REQ and its current hash on the terminal and asks `Approve <id>? [y/N]` there, stamping only on `y`; a file that no longer hashes to the value in its argument changed since it was shown and is refused without asking. With no terminal to ask on, it refuses every file. After the operator runs it, call `check_req_approval` on each file again and report which are `approved`; one that is not was not stamped, so show it again and give a fresh line.
+The line cannot run inside this session: neither your shell tool nor a command the operator types with `!` has a terminal, and with no terminal to ask on the script refuses every file. In the terminal window it prints each REQ and its current hash and asks `Approve <id>? [y/N]` there, stamping only on `y`; a file that no longer hashes to the value in its argument changed since it was shown and is refused without asking. After the operator runs it, call `check_req_approval` on each file again and report which are `approved`; one that is not was not stamped, so show it again and give a fresh line.
 
 Never run the script yourself and never write `approved:` into a file. Silence is not approval, and neither is approving a summary: a REQ the operator has not seen in full gets no line, and one the operator has not stamped is reviewed by the crew when its run starts. Approval applies to local REQ files only; a Jira issue has no frontmatter to stamp, so its review happens per run.
 </approval>

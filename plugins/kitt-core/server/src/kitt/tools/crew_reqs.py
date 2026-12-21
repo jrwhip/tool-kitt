@@ -424,9 +424,9 @@ def check_req_approval(req_path: str) -> str:
         JSON: ``{"ok": bool, "path", "id", "state": "approved" | "stale"
         | "missing", "hash", "errors": [...]}``. ``hash`` is the
         requirement's current hash: the operator approves this text by
-        running ``approve-reqs.sh <path>@<hash>`` in a terminal window,
-        which asks there and stamps the file only if it still hashes to
-        this value.
+        running ``approve-reqs.sh <path>@<hash>`` in a terminal window
+        outside the agent session, which asks there and stamps the file
+        only if it still hashes to this value.
         ``stale`` means the requirement changed after approval; the REQ
         review gate runs again before any dispatch. Read-only.
     """
